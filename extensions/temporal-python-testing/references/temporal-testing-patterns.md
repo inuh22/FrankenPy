@@ -1,0 +1,33 @@
+# Temporal Python Unit, Integration, Replay, and Local Setup Patterns
+
+## 1. Time-Skipping Workflow Tests
+
+`WorkflowEnvironment.start_time_skipping()` automatically advances simulated time whenever all workflows are blocked on `asyncio.sleep()` or timers, turning 30-day reminder/billing workflows into sub-second pytest runs. Use `await workflow_env.sleep(timedelta(days=7))` to manually advance time while testing signals and queries mid-execution.
+
+## 2. Error Injection & Retry Testing
+
+Pass lightweight async fake activities into `Worker(..., activities=[failing_then_ok_activity])` to verify retry policies (`RetryPolicy(maximum_attempts=3)`), non-retryable `ApplicationError(..., non_retryable=True)`, and saga compensation branches deterministically without hitting live services.
+
+## 3. Deterministic Replay Testing in CI
+
+```python
+from pathlib import Path
+from temporalio.client import WorkflowHistory
+from temporalio.worker import Replayer
+
+
+async def test_workflow_replay_determinism() -> None:
+    history_json = Path("tests/fixtures/sanitized_order_history.json").read_text(encoding="utf-8")
+    replayer = Replayer(workflows=[OrderWorkflow])
+    await replayer.replay_workflow(WorkflowHistory.from_json("wf-replay-1", history_json))
+```
+
+Always strip customer PII, tokens, and credentials from exported production histories before storing them in `tests/fixtures/`.
+
+## 4. `pyproject.toml` Pytest Setup
+
+```toml
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+```
