@@ -1,0 +1,208 @@
+FrankenPy — Curated Python Engineering & Security Agent Skills Collection
+Copyright (c) 2026 Juni (inuh22)
+
+LICENSE SCOPE & OWNERSHIP STATEMENT
+--------------------------------------------------------------------------------
+1. Copyright Ownership Scope:
+   The copyright notice `Copyright (c) 2026 Juni (inuh22)` (here and in root
+   LICENSE) applies ONLY to original FrankenPy contributions, curation,
+   security remediations, architecture, and documentation owned by Juni
+   (inuh22). Nothing in LICENSE or this NOTICE claims ownership over
+   third-party contributions.
+
+2. MIT Primary License Scope (101 Baseline Collection Files + 7 Additional MIT
+   Governance, Documentation, Test, and CI Files = 108 MIT Files):
+   The 101 baseline MIT collection files in FrankenPy include BOTH original
+   FrankenPy work owned by Juni (inuh22) AND incorporated or adapted third-party
+   MIT-licensed material (including nine helper scripts and skill guidance
+   derived from third-party MIT repositories listed below). Those 101 files do
+   NOT all represent original work owned by Juni (inuh22); third-party MIT
+   portions remain owned by their respective copyright holders under their
+   original copyright notices, original copyright years, and the MIT License
+   terms preserved below. An additional 7 original FrankenPy MIT files provide
+   repository governance, documentation, testing, and CI automation
+   (SECURITY.md, CONTRIBUTING.md, docs/AGENT_SMOKE_TESTS.md,
+   .github/workflows/ci.yml, tests/test_security_examples.py,
+   tests/test_repo_integrity.py, and tests/test_helper_scripts.py).
+
+3. Non-Override Scope for Third-Party Works:
+   Nothing in the root LICENSE or this NOTICE overrides or relicenses
+   third-party Apache-2.0 or MIT works. All incorporated third-party materials
+   retain their original copyright notices, copyright years (where stated
+   upstream), and applicable license terms. Not all files on disk are licensed
+   under the same terms.
+
+4. Repository File Breakdown, Canonical License Texts & Provenance Reference:
+   See SOURCES.md for per-skill and per-script provenance, pinned upstream
+   commit SHAs, file-level distribution licenses, and Apache-2.0 Section 4
+   modification records. Across the 153 files on disk (excluding .git):
+     - 101 baseline MIT collection files (incl. root LICENSE, README.md,
+       NOTICE, SOURCES.md, MIT skills, and 9 MIT helper scripts)
+     - 7 additional MIT governance, documentation, test, and CI files
+     - 41 Apache-2.0 exception files (37 confirmed Tier I + 4 precautionary
+       Tier II; enumerated below)
+     - 3 canonical license copies:
+         - LICENSES/MIT.txt             (Verbatim MIT License reference)
+         - LICENSES/Apache-2.0.txt      (Verbatim Apache License, Version 2.0)
+         - native-extensions/LICENSE    (Verbatim Apache License, Version 2.0)
+     - 1 repository configuration file (.gitignore)
+
+================================================================================
+APACHE-2.0 LICENSED FILES (41 FILES — GOVERNED BY LICENSES/Apache-2.0.txt)
+================================================================================
+
+A. Confirmed Tier I Apache-2.0 Files (37 files — adapted/verbatim from
+   tiran/agent-skills, Apache License, Version 2.0, author Christian Heimes):
+   1. GUARDRAILS.md (1 file; modified derivative)
+   2. native-extensions/port-to-meson-python/* (3 files)
+   3. native-extensions/port-to-scikit-build-core/* (3 files)
+   4. native-extensions/port-to-python-limited-api/* (7 files)
+   5. native-extensions/port-to-torch-stable-abi/* (6 files, incl.
+      scripts/torch_target_version.py)
+   6. native-extensions/pybind11-to-nanobind/* (3 files)
+      (All 22 files under native-extensions/ are also accompanied by
+      native-extensions/LICENSE.)
+   7. skills/03-async/python-free-threaded-concurrency/* (5 files)
+   8. skills/08-security/python-crypto-and-fips-audit/* (9 files, incl.
+      scripts/scan_crypto.py)
+
+B. Precautionary Tier II Apache-2.0 Files (4 files):
+   Direct file-level inspection confirmed zero copied lines from
+   tiran/agent-skills in these four files. However, because their build-backend
+   taxonomy and multi-stage release workflow structure present provenance
+   uncertainty relative to tiran/agent-skills, all four are conservatively
+   distributed under Apache License, Version 2.0 as a precautionary
+   distribution decision pending any future legal clarification. This
+   classification is NOT a definitive legal determination that any of these
+   four files is a copyright derivative work of tiran/agent-skills:
+   1. skills/07-tooling-and-packaging/python-uv-and-packaging/references/build-backends-and-metadata.md
+   2. skills/07-tooling-and-packaging/python-release-pipeline/SKILL.md
+   3. skills/07-tooling-and-packaging/python-release-pipeline/references/trusted-publishing-and-hardening.md
+   4. skills/07-tooling-and-packaging/python-release-pipeline/references/versioning-and-templates.md
+   (Note: skills/07-tooling-and-packaging/python-release-pipeline/scripts/check_release_setup.py
+   and the remaining 3 files of python-uv-and-packaging remain MIT-licensed.)
+
+================================================================================
+INCORPORATED THIRD-PARTY ATTRIBUTION & COPYRIGHT NOTICES
+================================================================================
+
+1. tiran/agent-skills
+   URL: https://github.com/tiran/agent-skills
+   Author (per upstream repository docs & git history): Christian Heimes
+   Upstream Copyright Notice: None formally stated in upstream LICENSE
+   (upstream LICENSE contains only the uninstantiated Apache-2.0 Appendix
+   template; no copyright year is invented here).
+   License: Apache License, Version 2.0 (see LICENSES/Apache-2.0.txt)
+   Notes: Retained and adapted Tier I skills and files (crypto-fips-audit,
+   port-to-free-threaded-python, native-extensions/*, GUARDRAILS.md,
+   scripts/scan_crypto.py, and
+   native-extensions/port-to-torch-stable-abi/scripts/torch_target_version.py),
+   together with the four precautionary Apache-2.0 Tier II files listed in
+   Section B above, carry explicit SPDX-License-Identifier: Apache-2.0
+   declarations and modification notices in each file and in SOURCES.md per
+   Apache-2.0 Section 4(b).
+   Upstream acknowledgments preserved from tiran/agent-skills (Apache-2.0 §4(c)):
+   - Emilien Macchi (Red Hat, wheel-crypto-scan, Apache-2.0)
+   - Red Hat / OpenShift (check-payload, Apache-2.0)
+   - Quansight (torch-abi-audit — objectfile.py model for scan_crypto.py;
+     pytest-run-parallel & free-threading porting guides)
+   - Sean McGovern and Chris Leonard (Red Hat — PyTorch stable-ABI porting)
+   - Ralf Gommers (Quansight — torch-abi-audit symbol audit)
+
+2. Paldom/python-skills
+   URL: https://github.com/Paldom/python-skills
+   Exact Upstream Copyright Notice: Copyright (c) 2026 Paldom
+   License: MIT License (see verbatim MIT permission notice below & LICENSES/MIT.txt)
+   Notes: Incorporates typing, testing, packaging, lint, pre-commit, CI,
+   release, supply-chain, and agent-guardrails guidance and nine validated
+   read-only Python helper scripts (check_py_typed.py, check_test_config.py,
+   check_wheel.py, check_ruff_config.py, check_precommit_config.py,
+   check_workflows.py, check_release_setup.py, check_guardrails.py,
+   check_supply_chain.py).
+
+3. HoangNguyen0403/agent-skills-standard
+   URL: https://github.com/HoangNguyen0403/agent-skills-standard
+   Exact Upstream Copyright Notice: Copyright (c) 2026 Hoang Nguyen
+   License: MIT License (see verbatim MIT permission notice below & LICENSES/MIT.txt)
+   Notes: Incorporates Python, API design, database/PostgreSQL/Redis/query-perf,
+   TDD, OWASP, LLM/MCP security, DAST/exploit-verification, and agent-guardrails
+   guidance.
+
+4. wesleyegberto/software-engineering-skills
+   URL: https://github.com/wesleyegberto/software-engineering-skills
+   Exact Upstream Copyright Notice: Copyright (c) 2026 Wesley Egberto
+   License: MIT License (see verbatim MIT permission notice below & LICENSES/MIT.txt)
+   Additional upstream acknowledgments noted in upstream README §Resources and
+   used skill frontmatter (no separate copyright lines/years stated in those
+   frontmatters):
+   - Jeffallan / https://github.com/Jeffallan (Jeffallan/claude-skills;
+     frontmatter author on django-expert, cli-developer, api-designer,
+     code-documenter — declared license: MIT)
+   - wondelai (wondelai/skills; frontmatter author on clean-architecture,
+     domain-driven-design, refactoring-patterns, software-design-complexity,
+     release-it)
+   - ECC / affaan-m/everything-claude-code (frontmatter author on
+     architecture-decision-records)
+   - luongnv89/claude-howto (credited in upstream README §Resources)
+   Notes: Incorporates rewritten/remediated Python patterns, architecture and
+   API guidance, background jobs, observability, resilience, auth/secrets
+   concepts, and extensions (django-expert, temporal-python-testing,
+   python-cli-developer, bash-defensive-patterns, python-mtls-security).
+
+5. minhhh/agent-skills & gemini-superpowers (MIT Portions)
+   URL: https://github.com/minhhh/agent-skills
+   Exact Upstream Copyright Notice (root): Copyright (c) 2026 HUY MINH HA
+   Exact Upstream Copyright Notice (gemini-superpowers): Copyright (c) 2026 Barret Storck
+   License: MIT License (see verbatim MIT permission notice below & LICENSES/MIT.txt)
+   Notes: Incorporates systematic-debugging, test-driven-development, and
+   verification-before-completion workflows from gemini-superpowers (MIT).
+
+================================================================================
+VERBATIM MIT PERMISSION NOTICE (APPLICABLE TO ALL THIRD-PARTY MIT WORKS ABOVE)
+================================================================================
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+================================================================================
+HISTORICAL PROVENANCE & NON-INCORPORATED UPSTREAM RECORDS
+================================================================================
+
+1. mdproctor/cc-praxis (sourced via minhhh/agent-skills) — Historical Provenance
+   URL: https://github.com/mdproctor/cc-praxis
+   Repository Snapshot: https://github.com/minhhh/agent-skills
+   Exact Upstream Copyright Notice: Copyright 2026 Mark Proctor
+   Upstream License: Apache License, Version 2.0 (see LICENSES/Apache-2.0.txt)
+   Provenance Scope: Retained strictly as historical conceptual and
+   security-remediation provenance for Python development, code review,
+   optimization, project-health, and security-audit topics (and as conceptual
+   AppSec context noted in python-crypto-and-fips-audit/SKILL.md). Direct
+   file-level inspection found no retained copyrightable Apache-2.0 expression
+   from mdproctor/cc-praxis in FrankenPy's independently authored MIT
+   replacement files; preserving this attribution does NOT imply that those
+   independently authored MIT files retain Apache-2.0 expression.
+
+2. nathan-gage/python-skills — Historical Decoupled Audit Record Only
+   URL: https://github.com/nathan-gage/python-skills
+   Snapshot Commit SHA: c5b961b32447e1be7dedea45ef166e74bb987f77
+   Upstream Copyright Notice: None formally stated upstream (upstream lacked a
+   standalone root LICENSE file and formal copyright notice; no copyright
+   notice or year is invented here).
+   Disposition: Audited during initial planning and subsequently decoupled via
+   a clean-room-style provenance audit. Its content is no longer incorporated
+   in FrankenPy; see SOURCES.md Section 4 for the historical audit record.
