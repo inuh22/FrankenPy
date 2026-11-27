@@ -37,24 +37,26 @@ static int mymod_exec(PyObject *m) {
 }
 
 static PyModuleDef_Slot mymod_slots[] = {
-    {Py_mod_exec, mymod_exec},
+    {Py_mod_exec, (void *)mymod_exec},
 #ifdef Py_mod_gil
     {Py_mod_gil, Py_MOD_GIL_NOT_USED},                 /* 3.13+; needed for free-threading */
 #endif
-    {Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED},
+#ifdef Py_mod_multiple_interpreters
+    {Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED},  /* 3.12+ */
+#endif
     {0, NULL},
 };
 
 static PyModuleDef mymod_def = {
     PyModuleDef_HEAD_INIT,
-    .m_name = "mymod",
-    .m_doc = "docs",
-    .m_size = sizeof(mystate),                         /* was -1 */
-    .m_methods = mymod_methods,
-    .m_slots = mymod_slots,
-    .m_traverse = mymod_traverse,                      /* visit objects held in state */
-    .m_clear = mymod_clear,
-    .m_free = mymod_free,
+    "mymod",                                           /* m_name */
+    "docs",                                            /* m_doc */
+    sizeof(mystate),                                   /* m_size (was -1) */
+    mymod_methods,                                     /* m_methods */
+    mymod_slots,                                       /* m_slots */
+    mymod_traverse,                                    /* m_traverse: visit objects in state */
+    mymod_clear,                                       /* m_clear */
+    mymod_free,                                        /* m_free */
 };
 
 PyMODINIT_FUNC PyInit_mymod(void) { return PyModuleDef_Init(&mymod_def); }
@@ -134,7 +136,7 @@ PyMODEXPORT_FUNC PyModExport_mymod(void) {
 
   ```c
   typedef struct { int value; PyObject *name; } FooData;   /* NOT castable to PyObject* */
-  static PyType_Spec Foo_spec = { .basicsize = -sizeof(FooData), /* ... */ };
+  static PyType_Spec Foo_spec = { .basicsize = -(int)sizeof(FooData), /* ... */ };
   /* access: FooData *d = PyObject_GetTypeData(obj, cls); */
   ```
   With `Py_tp_members`, set `Py_RELATIVE_OFFSET` and give offsets into `FooData`.
@@ -154,4 +156,4 @@ PyMODEXPORT_FUNC PyModExport_mymod(void) {
   `#ifdef Py_TARGET_ABI3T` compatibility is reasonable down to **3.12** (PEP 697).
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/port-to-python-limited-api/reference/module-init.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-python-limited-api/reference/module-init.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): guarded `Py_mod_multiple_interpreters` for Python 3.11 builds, avoided mixing positional and designated initializers in `PyModuleDef`, cast `-(int)sizeof(FooData)`, and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

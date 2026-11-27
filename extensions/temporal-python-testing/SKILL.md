@@ -37,6 +37,7 @@ so async fixtures and tests work cleanly without repetitive decorators:
 ```python
 from collections.abc import AsyncIterator
 import pytest
+from temporalio import activity
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -48,6 +49,11 @@ async def workflow_env() -> AsyncIterator[WorkflowEnvironment]:
         yield env
     finally:
         await env.shutdown()
+
+
+@activity.defn(name="charge_card")
+async def fake_charge_activity(order_id: str) -> str:
+    return f"charged:{order_id}"
 
 
 async def test_workflow_with_mocked_activity(workflow_env: WorkflowEnvironment) -> None:

@@ -15,8 +15,6 @@ Checks
     E002  remote repo has no rev, or rev is a mutable ref (main/master/HEAD/...)
     E003  'typescript' used as a file type (identify's identifier is 'ts')
   warnings (exit 0, or 1 with --strict):
-    N202  ruff --fix without --exit-non-zero-on-fix (harmless under pre-commit, which fails
-          modifying hooks itself; the flag matters only when the command also runs outside)
     W102  ruff-format ordered before the ruff lint hook (reformat churn)
     W103  mirrors-mypy hook without additional_dependencies (isolated env
           lacks project deps; false import errors or silently missing stubs)
@@ -25,6 +23,8 @@ Checks
     W106  legacy stage name (commit/push) - renamed pre-commit/pre-push in v3.2
   notes (never affect exit):
     N201  tag-pinned revs (info: `pre-commit autoupdate --freeze` pins to SHAs)
+    N202  ruff --fix without --exit-non-zero-on-fix (harmless under pre-commit, which fails
+          modifying hooks itself; the flag matters only when the command also runs outside)
 
 Usage:
     python3 check_precommit_config.py [path/to/.pre-commit-config.yaml] [--strict]
@@ -40,29 +40,41 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-MUTABLE_REVS = {"main", "master", "head", "latest", "develop", "trunk", ""}
+SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+MUTABLE_REVS = {"main", "master", "head", "latest", "develop", "dev", "trunk", ""}
 LEGACY_STAGES = {"commit": "pre-commit", "push": "pre-push", "merge-commit": "pre-merge-commit"}
 DEFAULT_INSTALLED = {"pre-commit"}  # what plain `pre-commit install` wires up
 RUFF_LINT_IDS = {"ruff", "ruff-check"}
 
 
+def strip_comment(value: str) -> str:
+    """Strip inline # comment outside single/double quotes."""
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(value):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or value[idx - 1].isspace():
+                return value[:idx].rstrip()
+    return value.rstrip()
+
+
 def clean(value: str) -> str:
     """Strip trailing comment and surrounding quotes from a scalar value."""
-    value = value.strip()
+    value = strip_comment(value.strip()).strip()
     if value and value[0] in "'\"":
         quote = value[0]
         end = value.find(quote, 1)
         return value[1:end] if end != -1 else value[1:]
-    cut = re.search(r"\s#", value)
-    if cut:
-        value = value[: cut.start()].rstrip()
     return value
 
 
 def parse_list(inline: str, block_items: list[str]) -> list[str]:
-    """Parse a flow list ('[a, b]') or collected block items into strings."""
-    inline = inline.strip()
+    """Parse a flow list ('[a, b] # comment') or collected block items into strings."""
+    inline = strip_comment(inline.strip()).strip()
     if inline.startswith("[") and inline.endswith("]"):
         inner = inline[1:-1]
         return [clean(part) for part in inner.split(",") if clean(part)]
@@ -85,8 +97,8 @@ class Hook:
 
 @dataclass
 class Repo:
-    url: str
-    line: int
+    url: str = ""
+    line: int = 0
     rev: str | None = None
     rev_line: int = 0
     hooks: list[Hook] = field(default_factory=list)
@@ -98,9 +110,14 @@ def parse_config(lines: list[str]) -> tuple[list[Repo], list[str] | None]:
     diht: list[str] | None = None
     diht_block: list[str] = []
     diht_pending = False
+    in_repos = False
+    repo_item_indent: int | None = None
+    repo_key_indent: int | None = None
+    hook_item_indent: int | None = None
     repo: Repo | None = None
     hook: Hook | None = None
     pending_key: str | None = None  # hook key awaiting block-list items
+    pending_key_indent: int = 0
 
     for n, raw in enumerate(lines, start=1):
         if not raw.strip() or raw.lstrip().startswith("#"):
@@ -109,61 +126,124 @@ def parse_config(lines: list[str]) -> tuple[list[Repo], list[str] | None]:
         text = raw.strip()
 
         if indent == 0:
+            if diht_pending and text.startswith("- "):
+                diht_block.append(text[2:])
+                diht = parse_list("", diht_block)
+                continue
             diht_pending = False
             m = re.match(r"^default_install_hook_types:\s*(.*)$", text)
             if m:
-                value = m.group(1).strip()
+                in_repos = False
+                value = strip_comment(m.group(1)).strip()
                 if value.startswith("["):
                     diht = parse_list(value, [])
                 else:
                     diht_pending = True  # block list follows
                     diht = []
                 continue
+            if re.match(r"^repos:\s*(?:#.*)?$", text):
+                in_repos = True
+                repo_item_indent = None
+                repo_key_indent = None
+                hook_item_indent = None
+                repo = None
+                hook = None
+                pending_key = None
+                continue
             if not text.startswith("- "):
+                in_repos = False
+                repo = None
+                hook = None
                 pending_key = None
                 continue
 
         if diht_pending and text.startswith("- "):
             diht_block.append(text[2:])
-            if diht is not None:
-                diht = parse_list("", diht_block)
+            diht = parse_list("", diht_block)
             continue
         diht_pending = False
 
-        m = re.match(r"^-\s+repo:\s*(.+)$", text)
-        if m:
-            repo = Repo(url=clean(m.group(1)).rstrip("/"), line=n)
+        if not in_repos:
+            continue
+
+        # Detect start of a new repo item (supports `- repo:`, `- rev:`, `- hooks:` in any order).
+        if text.startswith("- ") and (repo_item_indent is None or indent == repo_item_indent):
+            repo_item_indent = indent
+            rest = text[2:].lstrip()
+            repo_key_indent = indent + (len(text) - len(rest))
+            hook_item_indent = None
+            repo = Repo(line=n)
             repos.append(repo)
             hook = None
             pending_key = None
+            m_kv = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", rest)
+            if m_kv:
+                k, v = m_kv.group(1), m_kv.group(2)
+                if k == "repo":
+                    repo.url = clean(v).rstrip("/")
+                elif k == "rev":
+                    repo.rev, repo.rev_line = clean(v), n
             continue
+
         if repo is None:
             continue
 
-        m = re.match(r"^rev:\s*(.+)$", text)
-        if m and hook is None:
-            repo.rev, repo.rev_line = clean(m.group(1)), n
+        # Repo-level keys (`repo:`, `rev:`, `hooks:`) at repo_key_indent even after `hooks:`!
+        if repo_key_indent is not None and indent <= repo_key_indent and not text.startswith("- "):
+            hook = None
+            pending_key = None
+            m_kv = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", text)
+            if m_kv:
+                k, v = m_kv.group(1), m_kv.group(2)
+                if k == "repo":
+                    repo.url = clean(v).rstrip("/")
+                    repo.line = n
+                elif k == "rev":
+                    repo.rev, repo.rev_line = clean(v), n
+                elif k == "hooks":
+                    hook_item_indent = None
             continue
 
-        m = re.match(r"^-\s+id:\s*(.+)$", text)
-        if m:
-            hook = Hook(hook_id=clean(m.group(1)), line=n)
-            repo.hooks.append(hook)
-            pending_key = None
-            continue
+        # Hook list item (`- id:` or another key starting a hook entry).
+        if text.startswith("- ") and (
+            pending_key is None or (hook_item_indent is not None and indent == hook_item_indent)
+        ):
+            if hook_item_indent is None and pending_key is None:
+                hook_item_indent = indent
+            if indent == hook_item_indent:
+                rest = text[2:].lstrip()
+                m_kv = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", rest)
+                hook = Hook(hook_id="", line=n)
+                repo.hooks.append(hook)
+                pending_key = None
+                if m_kv:
+                    k, v = m_kv.group(1), m_kv.group(2).strip()
+                    if k == "id":
+                        hook.hook_id = clean(v)
+                    else:
+                        hook.keys[k] = (v, [], n)
+                        if not strip_comment(v):
+                            pending_key = k
+                            pending_key_indent = indent + (len(text) - len(rest))
+                continue
 
         if hook is not None:
+            if pending_key and text.startswith("- ") and indent >= pending_key_indent:
+                hook.keys[pending_key][1].append(text[2:])
+                continue
             m = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", text)
             if m:
                 key, value = m.group(1), m.group(2).strip()
-                hook.keys[key] = (value, [], n)
-                pending_key = key if not value else None
-                continue
-            if pending_key and text.startswith("- "):
-                hook.keys[pending_key][1].append(text[2:])
+                if key == "id":
+                    hook.hook_id = clean(value)
+                    pending_key = None
+                else:
+                    hook.keys[key] = (value, [], n)
+                    pending_key = key if not strip_comment(value) else None
+                    pending_key_indent = indent
                 continue
         pending_key = None
-    return repos, diht
+    return [r for r in repos if r.url], diht
 
 
 def main() -> int:
@@ -180,7 +260,7 @@ def main() -> int:
     path = Path(args.path)
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         print(f"ERROR {path}: cannot read config: {exc}", file=sys.stderr)
         return 2
 
@@ -200,8 +280,9 @@ def main() -> int:
 
     for repo in repos:
         local = repo.url in ("local", "meta")
+        norm_url = repo.url.removesuffix(".git")
 
-        if repo.url.endswith("pre-commit/mirrors-prettier"):
+        if norm_url.endswith("pre-commit/mirrors-prettier"):
             errors.append(
                 f"{path}:{repo.line}: E001 pre-commit/mirrors-prettier is "
                 "archived (broken since Prettier v3) — use "
@@ -210,7 +291,12 @@ def main() -> int:
 
         if not local:
             rev = (repo.rev or "").strip()
-            if rev.lower() in MUTABLE_REVS or rev.startswith("refs/heads/"):
+            is_branch_ref = (
+                rev.lower() in MUTABLE_REVS
+                or rev.startswith("refs/heads/")
+                or ("/" in rev and not re.search(r"(?:^|[/-])v?\d", rev))
+            )
+            if is_branch_ref:
                 errors.append(
                     f"{path}:{repo.rev_line or repo.line}: E002 repo {repo.url} "
                     f"has {'no rev' if not rev else f'mutable rev {rev!r}'} — "
@@ -253,7 +339,7 @@ def main() -> int:
                 )
 
             if (
-                repo.url.endswith("pre-commit/mirrors-mypy")
+                norm_url.endswith("pre-commit/mirrors-mypy")
                 and "additional_dependencies" not in hook.keys
             ):
                 warnings.append(

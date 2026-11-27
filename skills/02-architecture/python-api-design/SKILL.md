@@ -44,10 +44,15 @@ internal exception privacy & logging in
   (prevents OWASP API3 property leakage).
 
 ```python
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
 
-router = APIRouter(prefix="/api/v1/orders", tags=["orders"])
+# Default-deny router: enforce authentication on every endpoint by default.
+router = APIRouter(
+    prefix="/api/v1/orders",
+    tags=["orders"],
+    dependencies=[Depends(require_auth)],
+)
 
 
 class OrderItemResponse(BaseModel):
@@ -64,10 +69,11 @@ class OrderPageResponse(BaseModel):
 
 @router.get("", response_model=OrderPageResponse, summary="List tenant orders")
 async def list_orders(
+    principal: Principal = Depends(require_auth),
     limit: int = Query(default=20, ge=1, le=100),
     cursor: str | None = Query(default=None, max_length=256),
 ) -> OrderPageResponse:
-    # Delegate to tenant-scoped service; never return raw ORM models.
+    # Delegate to tenant-scoped service using principal.tenant_id; never return raw ORM models.
     return OrderPageResponse(items=[], next_cursor=None)
 ```
 

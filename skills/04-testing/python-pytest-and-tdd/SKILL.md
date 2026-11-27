@@ -40,10 +40,11 @@ Temporal workflow replay testing in
   at I/O seams instead of deep `MagicMock` chains; when patching is necessary,
   follow Python's `unittest.mock` rule and patch the symbol where it is looked
   up (`module_under_test.symbol`), not where it is defined.
-- **Use strict `xfail` and specific exception checks:** Always set
+- **Use strict `xfail` and specific exception checks:** Default to
   `@pytest.mark.xfail(strict=True, reason="...")` so unexpected passes surface
-  immediately, and assert exact exception types with
-  `pytest.raises(DomainError, match="...")`.
+  immediately (the only exception is a time-boxed flaky-test quarantine using
+  `strict=False` with owner + expiry; see `python-test-infrastructure`), and
+  assert exact exception types with `pytest.raises(DomainError, match="...")`.
 - **Parametrize boundary partitions cleanly:** Group edge cases (empty, min,
   max, invalid, cross-tenant) with `@pytest.mark.parametrize(..., ids=...)`.
 
@@ -76,18 +77,32 @@ import pytest
 
 
 @pytest.mark.parametrize(
-    ("role", "owner_match", "expected_status"),
+    ("role", "same_tenant", "owner_match", "expected_status"),
     [
-        ("member", True, 200),
-        ("member", False, 404),
-        ("admin", False, 200),
+        (None, False, False, 401),
+        ("member", True, True, 200),
+        ("member", True, False, 404),
+        ("admin", True, False, 200),
+        ("admin", False, False, 404),
     ],
-    ids=["owner-allowed", "cross-user-denied", "admin-allowed"],
+    ids=[
+        "unauthenticated-denied",
+        "owner-allowed",
+        "cross-user-denied",
+        "same-tenant-admin-allowed",
+        "cross-tenant-admin-denied",
+    ],
 )
 def test_order_access_contract(
-    api_client, role: str, owner_match: bool, expected_status: int
+    api_client,
+    role: str | None,
+    same_tenant: bool,
+    owner_match: bool,
+    expected_status: int,
 ) -> None:
-    headers = api_client.auth_headers(role=role, is_owner=owner_match)
+    headers = {} if role is None else api_client.auth_headers(
+        role=role, same_tenant=same_tenant, is_owner=owner_match
+    )
     resp = api_client.get("/api/v1/orders/ord_123", headers=headers)
     assert resp.status_code == expected_status
 ```

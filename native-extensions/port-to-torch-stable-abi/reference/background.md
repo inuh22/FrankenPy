@@ -214,9 +214,11 @@ has **no equivalent of `pybind11::class_` / `torch::class_`** — there is no wa
 export a stateful C++ class across the stable boundary directly. If your inventory
 found exported classes, you have three options, in rough order of preference:
 
-- **Opaque handle-in-a-tensor** — heap-allocate the object, hide its pointer
-  inside a 1-element tensor with a deleter, and expose methods as ops that take
-  the handle. All-stable (torchcodec does this for its decoders).
+- **Opaque handle token in a tensor** — store the C++ object in a mutex-guarded
+  internal handle registry, put an opaque `int64_t` token (never a raw pointer,
+  which Python callers could forge/mutate) inside a 1-element CPU tensor with a
+  deleter, and validate the token in each op (see `../SKILL.md` step 13).
+  All-stable (`torchcodec` uses an opaque handle pattern for its decoders).
 - **Keep a small pybind11 section** in the same `.so` for just the classes, with
   the tensor ops on the stable path (kvcached keeps `PageAllocator` this way). Note
   this *caps* your Python-abi3 options later.
@@ -235,8 +237,10 @@ no longer fires and the workaround is unnecessary.
 
 Once the Torch port is done, abi3 is often a small add-on — *if* you have no
 pybind classes left. The steps: set `py_limited_api=True` on the extension, derive
-the wheel tag from `torch.utils.cpp_extension.min_supported_cpython` (e.g.
-`cp310-abi3`), and either hand-write a tiny multi-phase module `PyInit` or ship
+the wheel tag from `torch.utils.cpp_extension.min_supported_cpython` (which is a
+hex CPython version string like `"0x030A0000"` — parse `(v >> 24, (v >> 16) & 0xFF)`
+from `int(min_supported_cpython, 16)` to format `cp310`, matching `../SKILL.md`
+step 17), and either hand-write a tiny multi-phase module `PyInit` or ship
 the extension as a `torch.ops.load_library` library (which sidesteps the CPython
 ABI entirely — xformers ships one wheel across Python 3.9–3.13 this way). One
 catch: disable abi3 on free-threaded (GIL-less) builds **before CPython 3.15**,
@@ -274,4 +278,4 @@ Real, source-verified examples to copy from live in `ports.md` (a spread of
 easy/hard and setuptools/CMake, with the `abi3?` status of each).
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/port-to-torch-stable-abi/reference/background.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-torch-stable-abi/reference/background.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): aligned opaque handle-token guidance (avoiding raw pointers in Python-mutable tensors) and `min_supported_cpython` hex-string parsing with `../SKILL.md`, and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

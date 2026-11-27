@@ -20,7 +20,10 @@ def verify_api_key(presented_key: str | None, stored_sha256_hex: str | None) -> 
     if not presented_key or not stored_sha256_hex:
         return False
     presented_digest = hashlib.sha256(presented_key.encode("utf-8")).hexdigest()
-    return hmac.compare_digest(presented_digest, stored_sha256_hex)
+    return hmac.compare_digest(
+        presented_digest.encode("ascii"),
+        stored_sha256_hex.lower().encode("utf-8"),
+    )
 ```
 
 ## Object-Level & Function-Level Authorization (BOLA / BFLA)

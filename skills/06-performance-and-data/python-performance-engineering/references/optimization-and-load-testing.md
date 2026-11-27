@@ -30,4 +30,4 @@ def normalize_currency_code(raw: str) -> str:
 - Run load tests only against authorized staging/perf environments with realistic data volumes and explicit client timeouts (`httpx.Timeout(5.0)`).
 
 ---
-_Sources: `minhhh_agent-skills/python-optimization` (Apache-2.0, Copyright 2026 Mark Proctor), `software-engineering-skills/python-performance-optimization` (MIT), `agent-skills-standard/quality-engineering-api-performance-testing` (MIT), and official Python & Pydantic v2 Performance documentation._
+_License & Sources: Distributed under the MIT License ([LICENSES/MIT.txt](../../../../LICENSES/MIT.txt)). `minhhh_agent-skills/python-optimization` (Apache-2.0, Copyright 2026 Mark Proctor; conceptual lineage only), `software-engineering-skills/python-performance-optimization` (MIT), `agent-skills-standard/quality-engineering-api-performance-testing` (MIT), and official Python & Pydantic v2 Performance documentation._

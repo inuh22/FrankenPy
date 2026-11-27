@@ -57,19 +57,19 @@ Heap (limited API):
 
 ```c
 static PyType_Slot Foo_slots[] = {
-    {Py_tp_doc,      (char *)"Foo objects"},
-    {Py_tp_new,      Foo_new},
-    {Py_tp_dealloc,  Foo_dealloc},
-    {Py_tp_traverse, Foo_traverse},   /* required: heap types are GC types */
-    {Py_tp_clear,    Foo_clear},
-    {Py_tp_members,  Foo_members},
-    {Py_tp_methods,  Foo_methods},
+    {Py_tp_doc,      (void *)"Foo objects"},
+    {Py_tp_new,      (void *)Foo_new},
+    {Py_tp_dealloc,  (void *)Foo_dealloc},
+    {Py_tp_traverse, (void *)Foo_traverse},   /* required: heap types are GC types */
+    {Py_tp_clear,    (void *)Foo_clear},
+    {Py_tp_members,  (void *)Foo_members},
+    {Py_tp_methods,  (void *)Foo_methods},
     {0, NULL},
 };
 
 static PyType_Spec Foo_spec = {
     .name = "mymod.Foo",
-    .basicsize = sizeof(FooObject),   /* positive; PyObject_HEAD stays (abi3) */
+    .basicsize = (int)sizeof(FooObject),   /* positive; PyObject_HEAD stays (abi3) */
     .itemsize = 0,
     .flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_HAVE_GC,
     .slots = Foo_slots,
@@ -79,7 +79,7 @@ static PyType_Spec Foo_spec = {
 PyObject *foo = PyType_FromModuleAndSpec(module, &Foo_spec, /*bases=*/NULL);
 if (foo == NULL) return -1;
 mystate *st = PyModule_GetState(module);
-st->FooType = (PyTypeObject *)foo;                 /* keep a strong ref in state */
+st->FooType = (PyTypeObject *)foo;                 /* keep a strong ref in state; m_clear/m_free cleans it up on error or teardown */
 if (PyModule_AddObjectRef(module, "Foo", foo) < 0) return -1;
 ```
 
@@ -115,8 +115,8 @@ participates in reference cycles. This is mandatory, not optional:
        PyObject_GC_UnTrack(op);
        FooObject *self = (FooObject *)op;
        Py_CLEAR(self->name);
-       freefunc free = PyType_GetSlot(tp, Py_tp_free);
-       free(op);
+       freefunc free_fn = (freefunc)PyType_GetSlot(tp, Py_tp_free);
+       free_fn(op);
        Py_DECREF(tp);                    /* static types never do this; heap types must */
    }
    ```
@@ -147,4 +147,4 @@ Never cache a heap type in a `static PyObject *` — that reintroduces the globa
 just removed and breaks sub-interpreter isolation.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/port-to-python-limited-api/reference/heap-types.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-python-limited-api/reference/heap-types.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): added explicit `(void *)`/`(freefunc)` casts for strict C/C++ compilation, noted module `m_clear`/`m_free` cleanup responsibility for `st->FooType`, and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

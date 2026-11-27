@@ -48,6 +48,7 @@ packaging `[project.scripts]` entrypoints in
 
 ```python
 from enum import StrEnum
+import json
 import os
 import sys
 import typer
@@ -61,7 +62,8 @@ class OutputFormat(StrEnum):
 
 
 def color_enabled() -> bool:
-    return sys.stdout.isatty() and "NO_COLOR" not in os.environ
+    # Per https://no-color.org/: only a non-empty NO_COLOR value disables ANSI color.
+    return sys.stdout.isatty() and not os.environ.get("NO_COLOR")
 
 
 @app.command()
@@ -72,7 +74,7 @@ def check(
     """Validate target configuration and emit machine- or human-readable output."""
     # Lazy-import heavy domain modules inside the command handler
     if fmt is OutputFormat.JSON:
-        sys.stdout.write(f'{{"target": "{target}", "ok": true}}\n')
+        sys.stdout.write(json.dumps({"target": target, "ok": True}) + "\n")
     else:
         sys.stdout.write(f"OK: {target}\n")
 ```

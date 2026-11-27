@@ -61,8 +61,8 @@ def read_text(path: Path) -> str:
 
 
 def has_section(text: str, section: str) -> bool:
-    """Text-level TOML/INI section presence check, e.g. section='tool.pytest'."""
-    pattern = re.compile(r"^\s*\[" + re.escape(section) + r"(\.[A-Za-z0-9_.-]+)?\]", re.M)
+    """Text-level TOML/INI section presence check, e.g. section='tool.pytest' or 'coverage'."""
+    pattern = re.compile(r"^\s*\[" + re.escape(section) + r"([.:][A-Za-z0-9_.:-]+)?\]", re.M)
     return bool(pattern.search(text))
 
 
@@ -99,11 +99,9 @@ def main() -> int:
 
     pyproject = root / "pyproject.toml"
     pytest_ini = root / "pytest.ini"
-    toml_configs = [
-        p
-        for p in (root / "pytest.toml", root / ".pytest.toml", root / ".pytest.ini")
-        if p.is_file()
-    ]
+    dot_pytest_ini = root / ".pytest.ini"
+    toml_configs = [p for p in (root / "pytest.toml", root / ".pytest.toml") if p.is_file()]
+    ini_configs = [p for p in (pytest_ini, dot_pytest_ini) if p.is_file()]
     setup_cfg = root / "setup.cfg"
     tox_ini = root / "tox.ini"
     coveragerc = root / ".coveragerc"
@@ -115,6 +113,17 @@ def main() -> int:
             pp_data = tomllib.loads(pp_text)
         except tomllib.TOMLDecodeError as exc:
             err(str(pyproject), f"invalid TOML: {exc}")
+
+    standalone_pytest_data: dict = {}
+    for tcfg in toml_configs:
+        t_text = read_text(tcfg)
+        if t_text:
+            try:
+                parsed = tomllib.loads(t_text)
+                if not standalone_pytest_data:
+                    standalone_pytest_data = parsed
+            except tomllib.TOMLDecodeError as exc:
+                err(str(tcfg), f"invalid TOML: {exc}")
 
     tool = pp_data.get("tool", {}) if isinstance(pp_data.get("tool", {}), dict) else {}
     pp_pytest_tbl = tool.get("pytest")
@@ -132,22 +141,38 @@ def main() -> int:
     pp_has_pytest = pp_has_ini_options or pp_has_native_pytest
 
     # --- pytest config source conflicts (pytest reads the FIRST match only) ---
+    # pytest 9 precedence: pytest.toml > .pytest.toml > pytest.ini > .pytest.ini > pyproject.toml > tox.ini > setup.cfg
     setup_cfg_text = read_text(setup_cfg) if setup_cfg.is_file() else ""
     tox_ini_text = read_text(tox_ini) if tox_ini.is_file() else ""
     setup_cfg_has_pytest = bool(setup_cfg_text) and has_exact_section(setup_cfg_text, "tool:pytest")
     tox_ini_has_pytest = bool(tox_ini_text) and has_exact_section(tox_ini_text, "pytest")
+    setup_cfg_has_cov = bool(setup_cfg_text) and has_section(setup_cfg_text, "coverage")
+    tox_ini_has_cov = bool(tox_ini_text) and has_section(tox_ini_text, "coverage")
 
-    if pytest_ini.is_file() and pp_has_pytest:
+    dedicated_configs = toml_configs + ini_configs
+    all_pytest_sources: list[Path] = list(dedicated_configs)
+    if pp_has_pytest:
+        all_pytest_sources.append(pyproject)
+    if tox_ini_has_pytest:
+        all_pytest_sources.append(tox_ini)
+    if setup_cfg_has_pytest:
+        all_pytest_sources.append(setup_cfg)
+
+    if len(dedicated_configs) >= 2:
+        names = ", ".join(p.name for p in dedicated_configs)
         err(
-            str(pytest_ini),
-            "pytest.ini exists alongside pytest config in pyproject.toml — pytest.ini silently wins; merge into one source and delete the other",
+            str(dedicated_configs[0]),
+            f"multiple dedicated pytest config files present ({names}) — pytest reads only the highest-precedence match "
+            "(pytest.toml > .pytest.toml > pytest.ini > .pytest.ini > pyproject.toml); keep exactly one source",
         )
-    for cfg in toml_configs:
-        if pp_has_pytest or pytest_ini.is_file():
-            err(
-                str(cfg),
-                f"{cfg.name} exists alongside other pytest config — it takes precedence over every other file, even when empty; keep exactly one source",
-            )
+    elif len(dedicated_configs) == 1 and len(all_pytest_sources) >= 2:
+        cfg = dedicated_configs[0]
+        others = ", ".join(p.name for p in all_pytest_sources[1:])
+        err(
+            str(cfg),
+            f"{cfg.name} exists alongside other pytest config ({others}) — {cfg.name} takes precedence "
+            "(pytest 9 order: pytest.toml > .pytest.toml > pytest.ini > .pytest.ini > pyproject.toml); keep exactly one source",
+        )
     if setup_cfg_has_pytest and pp_has_pytest:
         warn(
             str(setup_cfg),
@@ -171,13 +196,7 @@ def main() -> int:
             "[tool.pytest] native table (pytest >= 9.0) — SILENTLY ignored on older pytest; confirm with `pytest --version`, or use [tool.pytest.ini_options] if < 9 must work",
         )
 
-    if not (
-        pp_has_pytest
-        or pytest_ini.is_file()
-        or toml_configs
-        or setup_cfg_has_pytest
-        or tox_ini_has_pytest
-    ):
+    if not all_pytest_sources:
         warn(
             str(root),
             "no pytest configuration found in pyproject.toml, pytest.toml, pytest.ini, setup.cfg, or tox.ini — add [tool.pytest.ini_options] (or [tool.pytest] on pytest >= 9) with testpaths and strict flags",
@@ -188,6 +207,16 @@ def main() -> int:
         err(
             str(coveragerc),
             ".coveragerc exists alongside [tool.coverage.*] in pyproject.toml — .coveragerc silently wins; keep exactly one source",
+        )
+    if setup_cfg_has_cov and pp_has_coverage:
+        warn(
+            str(setup_cfg),
+            "[coverage:*] in setup.cfg alongside [tool.coverage.*] in pyproject.toml — split coverage configs drift; keep one source",
+        )
+    if tox_ini_has_cov and pp_has_coverage:
+        warn(
+            str(tox_ini),
+            "[coverage:*] in tox.ini alongside [tool.coverage.*] in pyproject.toml — split coverage configs drift; keep one source",
         )
 
     # --- key-level coverage checks ---
@@ -207,8 +236,21 @@ def main() -> int:
                 "[tool.coverage.run] parallel = true without relative_files = true — combining data across paths/runners will mismatch files",
             )
 
-        ini = pp_pytest_tbl.get("ini_options", {}) if isinstance(pp_pytest_tbl, dict) else {}
-        addopts = addopts_as_string(ini.get("addopts", "")) if isinstance(ini, dict) else ""
+        if isinstance(standalone_pytest_data.get("pytest"), dict):
+            pytest_opts = standalone_pytest_data["pytest"]
+        elif isinstance(pp_pytest_tbl, dict):
+            pytest_opts = (
+                pp_pytest_tbl.get("ini_options", {})
+                if pp_has_ini_options
+                else pp_pytest_tbl
+            )
+        else:
+            pytest_opts = {}
+        addopts = (
+            addopts_as_string(pytest_opts.get("addopts", ""))
+            if isinstance(pytest_opts, dict)
+            else ""
+        )
         has_gate = "fail_under" in report or "--cov-fail-under" in addopts
         if not has_gate:
             warn(

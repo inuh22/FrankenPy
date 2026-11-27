@@ -2,7 +2,9 @@
 # Adapted from paldom_python-skills/skills/python-ci/scripts/check_workflows.py
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Paldom (see ../../../../LICENSES/MIT.txt and ../../../../NOTICE)
-# FrankenPy modifications: Reset findings per main() call, updated W001 guidance to permissions: {}, and added MIT header.
+# FrankenPy modifications: Reset findings per main() call, updated W001 guidance to permissions: {},
+# hardened per-job permissions/block-scalar/multiline flow-list/job-level always()/uppercase SHA checks,
+# and added MIT header.
 """Read-only hygiene checks for GitHub Actions workflow files.
 
 Scans .github/workflows/*.yml|*.yaml and prints one finding per line:
@@ -19,6 +21,7 @@ Checks
   E002  unquoted python-version ending in 0 (YAML parses 3.10 as the float 3.1)
   E003  aggregator-style job (all-checks-passed/…) without `if: always()` —
         it gets skipped when a dependency fails, and skipped counts as success
+  E004  `permissions: write-all` grants blanket write access to GITHUB_TOKEN
   W001  file sets no `permissions:` at workflow or job level (inherits repo default)
   W002  `pull_request_target` trigger present (secrets + untrusted fork input)
   W003  no `merge_group` trigger (only with --require-merge-group)
@@ -35,9 +38,10 @@ import re
 import sys
 from pathlib import Path
 
-SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(['\"]?)([^'\"#\s]+)\1\s*(?:#.*)?$")
 JOB_KEY_RE = re.compile(r"^(\s+)([A-Za-z_][A-Za-z0-9_-]*):\s*(?:#.*)?$")
+BLOCK_SCALAR_RE = re.compile(r"^(\s*)(?:-\s+)?[^#:\n]+:\s*[|>][+-]?\d*[+-]?\s*(?:#.*)?$")
 AGGREGATOR_NAME_RE = re.compile(
     r"(all[-_]?checks|checks[-_]?passed|all[-_]?green|aggregate|ci[-_]?gate|status[-_]?check)",
     re.IGNORECASE,
@@ -46,6 +50,40 @@ ALWAYS_RE = re.compile(r"^\s*if:\s*.*always\(\)")
 PV_INLINE_RE = re.compile(r"^\s*(?:-\s+)?python-version:\s*(\S.*?)\s*(?:#.*)?$")
 BARE_VERSION_RE = re.compile(r"^\d+\.\d+$")
 LIST_ITEM_RE = re.compile(r"^(\s*)-\s*(.+?)\s*(?:#.*)?$")
+
+
+def strip_comment(line: str) -> str:
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(line):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or line[idx - 1].isspace():
+                return line[:idx]
+    return line
+
+
+def iter_yaml_code_lines(lines: list[str]) -> list[tuple[int, str]]:
+    """Yield (1-based lineno, line) skipping comments and YAML block-scalar bodies."""
+    out: list[tuple[int, str]] = []
+    scalar_indent: int | None = None
+    for lineno, ln in enumerate(lines, 1):
+        if scalar_indent is not None:
+            if not ln.strip():
+                continue
+            if indent_of(ln) > scalar_indent:
+                continue
+            scalar_indent = None
+        if not ln.strip() or ln.lstrip().startswith("#"):
+            continue
+        out.append((lineno, ln))
+        m = BLOCK_SCALAR_RE.match(ln)
+        if m:
+            scalar_indent = len(m.group(1))
+    return out
 
 findings: list[tuple[str, Path, int, str, str]] = []
 
@@ -128,44 +166,48 @@ def check_python_versions(path: Path, lines: list[str]) -> None:
         i += 1
         if not m:
             continue
-        value = m.group(1)
+        value = strip_comment(m.group(1)).strip()
         if value.startswith("["):
-            for token in value.strip("[]").split(","):
-                flag(token, i)
+            chunk_lines = [(i, value)]
+            while "]" not in chunk_lines[-1][1] and i < len(lines):
+                chunk_lines.append((i + 1, strip_comment(lines[i]).strip()))
+                i += 1
+            for lineno, chunk in chunk_lines:
+                cleaned = chunk.lstrip("[").split("]", 1)[0]
+                for token in cleaned.split(","):
+                    if token.strip():
+                        flag(token, lineno)
         elif value:  # scalar form: python-version: 3.10
             flag(value, i)
-        else:
-            continue
-        if value:
-            continue
-    # block-list form: python-version:\n  - 3.10
+    # block-list form: python-version:\n  - 3.10 (or same-indent - 3.10)
     for idx, line in enumerate(lines):
         if re.match(r"^\s*python-version:\s*(?:#.*)?$", line):
             base_indent = indent_of(line)
             j = idx + 1
             while j < len(lines):
-                item = LIST_ITEM_RE.match(lines[j])
-                if not item or indent_of(lines[j]) <= base_indent:
+                raw_j = lines[j]
+                if not raw_j.strip() or raw_j.lstrip().startswith("#"):
+                    j += 1
+                    continue
+                item = LIST_ITEM_RE.match(raw_j)
+                if not item or indent_of(raw_j) < base_indent:
                     break
                 flag(item.group(2), j + 1)
                 j += 1
 
 
-def job_blocks(lines: list[str]) -> list[tuple[str, int, list[str]]]:
-    """Return (job_name, start_lineno, block_lines) for each job under `jobs:`."""
-    blocks: list[tuple[str, int, list[str]]] = []
+def job_blocks(code_lines: list[tuple[int, str]]) -> list[tuple[str, int, list[tuple[int, str]]]]:
+    """Return (job_name, start_lineno, block_code_lines) for each job under `jobs:`."""
+    blocks: list[tuple[str, int, list[tuple[int, str]]]] = []
     try:
-        jobs_at = next(i for i, ln in enumerate(lines) if re.match(r"^jobs:\s*(#.*)?$", ln))
+        jobs_pos = next(
+            idx for idx, (_, ln) in enumerate(code_lines) if re.match(r"^jobs:\s*(#.*)?$", ln)
+        )
     except StopIteration:
         return blocks
     job_indent = None
-    current: tuple[str, int, list[str]] | None = None
-    for i in range(jobs_at + 1, len(lines)):
-        ln = lines[i]
-        if not ln.strip() or ln.lstrip().startswith("#"):
-            if current:
-                current[2].append(ln)
-            continue
+    current: tuple[str, int, list[tuple[int, str]]] | None = None
+    for lineno, ln in code_lines[jobs_pos + 1 :]:
         ind = indent_of(ln)
         if ind == 0:  # left the jobs: mapping
             break
@@ -174,9 +216,9 @@ def job_blocks(lines: list[str]) -> list[tuple[str, int, list[str]]]:
             job_indent = ind
             if current:
                 blocks.append(current)
-            current = (m.group(2), i + 1, [])
+            current = (m.group(2), lineno, [])
         elif current:
-            current[2].append(ln)
+            current[2].append((lineno, ln))
     if current:
         blocks.append(current)
     return blocks
@@ -189,11 +231,15 @@ def check_file(path: Path, require_merge_group: bool) -> None:
         add("ERROR", path, 1, "E000", f"cannot read file: {exc}")
         return
     lines = text.splitlines()
-    code_lines = [(n, ln) for n, ln in enumerate(lines, 1) if not ln.lstrip().startswith("#")]
+    code_lines = iter_yaml_code_lines(lines)
 
     for n, ln in code_lines:
+        code_only = strip_comment(ln)
         check_uses(path, n, ln)
-        if re.search(r"^\s*(-\s+)?pull_request_target\s*:?\s*(#.*)?$", ln):
+        if re.search(
+            r"^\s*(?:on\s*:\s*(?:\[[^\]]*\b)?)?(?:-\s+)?['\"]?pull_request_target['\"]?(?:\s*:|\s*[,\]\s]|$)",
+            code_only,
+        ):
             add(
                 "WARN",
                 path,
@@ -202,21 +248,56 @@ def check_file(path: Path, require_merge_group: bool) -> None:
                 "pull_request_target trigger — runs with base-repo secrets on "
                 "untrusted fork input; audit or replace with pull_request",
             )
+        if re.match(r"^\s*permissions\s*:\s*['\"]?write-all['\"]?\s*$", code_only):
+            add(
+                "ERROR",
+                path,
+                n,
+                "E004",
+                "permissions: write-all grants blanket write scope — set `permissions: {}` "
+                "at workflow level and grant minimal per-job permissions",
+            )
 
     check_python_versions(path, lines)
 
-    if not any(re.match(r"^\s*permissions\s*:", ln) for _, ln in code_lines):
-        add(
-            "WARN",
-            path,
-            1,
-            "W001",
-            "no `permissions:` block — GITHUB_TOKEN inherits the repo default "
-            "(often broad write); set `permissions: {}` at workflow level and grant minimal per-job permissions",
-        )
+    jobs = job_blocks(code_lines)
+    has_top_permissions = any(
+        indent_of(ln) == 0 and re.match(r"^permissions\s*:", strip_comment(ln))
+        for _, ln in code_lines
+    )
+    if not has_top_permissions:
+        if not jobs:
+            add(
+                "WARN",
+                path,
+                1,
+                "W001",
+                "no `permissions:` block — GITHUB_TOKEN inherits the repo default "
+                "(often broad write); set `permissions: {}` at workflow level and grant minimal per-job permissions",
+            )
+        else:
+            for name, lineno, block in jobs:
+                prop_indent = min((indent_of(ln) for _, ln in block), default=-1)
+                has_job_perms = any(
+                    indent_of(ln) == prop_indent and re.match(r"^\s*permissions\s*:", strip_comment(ln))
+                    for _, ln in block
+                )
+                if not has_job_perms:
+                    add(
+                        "WARN",
+                        path,
+                        lineno,
+                        "W001",
+                        f"job {name!r} sets no `permissions:` and workflow has no top-level `permissions:` — "
+                        "GITHUB_TOKEN inherits the repo default (often broad write); set top-level `permissions: {}`",
+                    )
 
     if require_merge_group and not any(
-        re.search(r"^\s*(-\s+)?merge_group\s*:?\s*(#.*)?$", ln) for _, ln in code_lines
+        re.search(
+            r"^\s*(?:on\s*:\s*(?:\[[^\]]*\b)?)?(?:-\s+)?['\"]?merge_group['\"]?(?:\s*:|\s*[,\]\s]|$)",
+            strip_comment(ln),
+        )
+        for _, ln in code_lines
     ):
         add(
             "WARN",
@@ -227,17 +308,19 @@ def check_file(path: Path, require_merge_group: bool) -> None:
             "from this workflow never report at queue time",
         )
 
-    for name, lineno, block in job_blocks(lines):
+    for name, lineno, block in jobs:
         if AGGREGATOR_NAME_RE.search(name):
-            has_needs = any(re.match(r"^\s*needs\s*:", ln) for ln in block)
-            has_always = any(ALWAYS_RE.match(ln) for ln in block)
+            prop_indent = min((indent_of(ln) for _, ln in block), default=-1)
+            job_props = [strip_comment(ln) for _, ln in block if indent_of(ln) == prop_indent]
+            has_needs = any(re.match(r"^\s*needs\s*:", ln) for ln in job_props)
+            has_always = any(ALWAYS_RE.match(ln) for ln in job_props)
             if has_needs and not has_always:
                 add(
                     "ERROR",
                     path,
                     lineno,
                     "E003",
-                    f"aggregator job {name!r} has needs: but no `if: always()` — "
+                    f"aggregator job {name!r} has needs: but no job-level `if: always()` — "
                     "it will be SKIPPED when a dependency fails, and a skipped "
                     "required check counts as success",
                 )

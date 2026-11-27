@@ -4,6 +4,7 @@
 
 ```python
 # settings.py
+import os
 from datetime import timedelta
 
 INSTALLED_APPS = [
@@ -27,7 +28,11 @@ SIMPLE_JWT = {
     "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
-    "ALGORITHM": "EdDSA",  # or RS256/ES256; avoid shared HS256 across services
+    # Asymmetric algorithms (EdDSA/RS256/ES256) require PyJWT[crypto] (`cryptography`)
+    # and an explicit PEM key pair (never fall back to Django's string SECRET_KEY).
+    "ALGORITHM": "EdDSA",
+    "SIGNING_KEY": os.environ["JWT_ED25519_PRIVATE_KEY_PEM"],
+    "VERIFYING_KEY": os.environ["JWT_ED25519_PUBLIC_KEY_PEM"],
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 ```
@@ -67,16 +72,16 @@ class IsOwnerOrReadOnly(permissions.BasePermission):
 
 
 class ProductViewSet(viewsets.ModelViewSet):
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
-
+    # `get_permissions()` overrides class-level `permission_classes` for every action.
     def get_permissions(self):
         if self.action == "destroy":
             return [permissions.IsAdminUser()]
-        if self.action in ("update", "partial_update"):
-            return [permissions.IsAuthenticated(), IsOwnerOrReadOnly()]
-        if self.action == "create":
-            return [permissions.IsAuthenticated()]
-        return [permissions.AllowAny()]
+        if self.action in ("list", "retrieve"):
+            # Explicitly opt in only the read-only public catalog actions;
+            # every other action (including update, partial_update, create, and custom @action endpoints)
+            # fails closed with authentication and object-ownership enforcement.
+            return [permissions.AllowAny()]
+        return [permissions.IsAuthenticated(), IsOwnerOrReadOnly()]
 ```
 
 ## 4. Password Registration with `validate_password` & NIST SP 800-63B-4 (SEC-07 Remediated)
@@ -84,15 +89,19 @@ class ProductViewSet(viewsets.ModelViewSet):
 ```python
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 User = get_user_model()
 
 
 class RegisterSerializer(serializers.ModelSerializer):
-    # NIST SP 800-63B-4: >= 15 chars for password-only accounts (>= 8 if MFA is enforced)
-    password = serializers.CharField(write_only=True, min_length=15, max_length=128)
-    password_confirm = serializers.CharField(write_only=True)
+    # NIST SP 800-63B-4: >= 15 chars for password-only accounts (>= 8 if MFA is enforced);
+    # disable DRF's default trim_whitespace so spaces in passphrases are preserved.
+    password = serializers.CharField(
+        write_only=True, min_length=15, max_length=128, trim_whitespace=False
+    )
+    password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
 
     class Meta:
         model = User
@@ -101,7 +110,11 @@ class RegisterSerializer(serializers.ModelSerializer):
     def validate(self, attrs: dict) -> dict:
         if attrs["password"] != attrs["password_confirm"]:
             raise serializers.ValidationError({"password_confirm": "Passwords do not match."})
-        validate_password(attrs["password"])
+        candidate_user = User(email=attrs.get("email", ""), username=attrs.get("username", ""))
+        try:
+            validate_password(attrs["password"], user=candidate_user)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)}) from exc
         return attrs
 
     def create(self, validated_data: dict):

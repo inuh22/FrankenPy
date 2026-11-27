@@ -25,6 +25,7 @@ def test_redirect_sanitizer_never_returns_external_host(raw_target: str):
     assert cleaned.startswith("/")
     assert not cleaned.startswith("//")
     assert "\\" not in cleaned
+    assert not any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
 ```
 
 ## DAST Triage Workflow

@@ -211,7 +211,7 @@ Py_MOD_GIL_NOT_USED` under `#ifdef Py_GIL_DISABLED`) and a `PyInit_` that just r
 `PyModuleDef_Init(&def)`. Prerequisite for `abi3t`, good practice regardless.
 Before/after: `reference/module-init.md`. Note `Py_mod_gil` is only the *marker* —
 making the extension genuinely thread-safe for the free-threaded build is the
-separate [`port-to-free-threaded-python`](../../skills/03-async/python-free-threaded-concurrency/SKILL.md) skill.
+separate [`python-free-threaded-concurrency`](../../skills/03-async/python-free-threaded-concurrency/SKILL.md) skill.
 
 ## 7. (abi3t only) Port to PyModExport for Python 3.15
 
@@ -248,14 +248,15 @@ Keep `requires-python` / the build-tool floor in sync with the chosen hex.
 
 The limited API covers *definitions only*, so verification is empirical:
 
-1. **abi3 symbol audit** — `uvx abi3audit dist/*.whl` (or on the `.so`); it flags any
+1. **abi3 symbol audit** — `uvx --from 'abi3audit==0.0.19' abi3audit dist/*.whl`
+   (pin to your reviewed version; or run on the `.so`); it flags any
    symbol outside the declared floor. Confirm the file is `*.abi3.so` / `*.abi3t.so`,
    not `*.cpython-3XY*.so`. Pass the **original wheel filename** — abi3audit reads the
    ABI tag out of the name, so a renamed wheel (`foo.whl`) makes it error. (`nm -D` +
    [`Quansight/torch-abi-audit`](https://github.com/Quansight/torch-abi-audit) is a
    manual fallback.)
 2. **Wheel tag** — `uv build`, check the filename carries `-abi3-` (or `-abi3.abi3t-`),
-   and `uvx twine check dist/*`.
+   and `uvx --from 'twine>=7.0.0,<8' twine check dist/*`.
 3. **Import + tests on every claimed version** — build at the **lowest** floor, then
    import and run the suite on it *and* newer ones; for `abi3t`, include a
    **free-threaded** build. Watch for `NULL`-arg / struct-field pitfalls the define
@@ -269,4 +270,4 @@ The limited API covers *definitions only*, so verification is empirical:
    sanitizers. Run it on the lowest floor and, for `abi3t`, a free-threaded build.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-python-limited-api/SKILL.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative paths for `native-extensions/` layout (`../../GUARDRAILS.md` and FrankenPy skill links) and appended this provenance footer. See [../LICENSE](../LICENSE), [../../LICENSES/Apache-2.0.txt](../../LICENSES/Apache-2.0.txt), [../../NOTICE](../../NOTICE), and [../../SOURCES.md](../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-python-limited-api/SKILL.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative paths and link labels for `native-extensions/` layout (`../../GUARDRAILS.md` and `python-free-threaded-concurrency`), added version-pinning examples on `uvx abi3audit` and `uvx twine check`, and appended this provenance footer. See [../LICENSE](../LICENSE), [../../LICENSES/Apache-2.0.txt](../../LICENSES/Apache-2.0.txt), [../../NOTICE](../../NOTICE), and [../../SOURCES.md](../../SOURCES.md)._

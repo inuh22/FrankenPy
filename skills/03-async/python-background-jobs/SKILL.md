@@ -59,9 +59,11 @@ retry/stability theory in
 
 At-least-once delivery means **every job will eventually run twice**.
 
-- **Idempotency key:** Derive a deterministic key (`f"invoice:{tenant_id}:{invoice_id}:send"`)
-  and enforce a unique database constraint or atomic state transition
-  (`UPDATE jobs SET status='running' WHERE id=:id AND status='queued'`).
+- **Idempotency key & lease-safe claims:** Derive a deterministic key
+  (`f"invoice:{tenant_id}:{invoice_id}:send"`) and enforce a unique database
+  constraint or lease-aware atomic claim
+  (`UPDATE jobs SET status='running', lease_until=:lease, attempt=attempt+1 WHERE id=:id AND (status IN ('queued', 'retry_scheduled') OR (status='running' AND lease_until < NOW())) RETURNING *`)
+  so scheduled retries and crashed workers can be safely redelivered without duplicate active execution.
 - **Explicit UTC timestamps:** Always use `datetime.now(UTC)` — never
   `datetime.utcnow()`.
 - **Transactional Outbox:** When a DB write must trigger a background job,
@@ -70,9 +72,9 @@ At-least-once delivery means **every job will eventually run twice**.
   and lost jobs on broker blips).
 - **Retries, DLQ & graceful shutdown:** Retry only transient errors with
   exponential backoff + jitter and a hard `max_retries`; route exhausted jobs to
-  a dead-letter queue (DLQ) with alerting; honor `SIGTERM` (`acks_late=True`,
-  `reject_on_worker_lost=True`) and tune `visibility_timeout` above max task
-  runtime.
+  a dead-letter queue (DLQ) with alerting; honor `SIGTERM` (Celery 5+:
+  `task_acks_late=True`, `task_reject_on_worker_lost=True`) and tune
+  `broker_transport_options={"visibility_timeout": ...}` above max task runtime.
 
 ## References
 

@@ -18,7 +18,8 @@ Before touching code on a tricky failure, write down 2–3 distinct hypotheses a
   import signal
 
   faulthandler.enable()
-  faulthandler.register(signal.SIGUSR1, all_threads=True)
+  if hasattr(signal, "SIGUSR1"):  # POSIX-only; avoid AttributeError on Windows
+      faulthandler.register(signal.SIGUSR1, all_threads=True)
   ```
 - **`pdb` / `pytest --pdb`:** Inspect locals (`p expr`), stack (`w`, `u`, `d`), and exact exception chains (`p __exception__`). Remove any temporary `breakpoint()` before commit.
 - **`tracemalloc` (quick allocation diff):** Compare two snapshots (`snap2.compare_to(snap1, "lineno")`) when investigating unexpected memory growth; escalate deep profiling to [python-performance-engineering](../../../06-performance-and-data/python-performance-engineering/SKILL.md).

@@ -7,15 +7,25 @@
 | Internal immutable value object | `@dataclass(frozen=True, slots=True)` | Fast, hashable, zero runtime dependency, catches accidental mutation |
 | External untrusted payload (HTTP/JSON/env) | Pydantic v2 `BaseModel` (`ConfigDict(extra="forbid")`) | Runtime schema validation, coercion control, clear errors |
 | Dictionary wire contract without class overhead | `TypedDict` (`total=True` / `NotRequired`) | Static checking for JSON-like dicts |
-| String/integer domain enumerations | `enum.StrEnum` / `enum.IntEnum` (3.11+) | Serializes cleanly while remaining type-safe |
+| String/integer domain enumerations | `enum.StrEnum` (3.11+) / `enum.IntEnum` | Serializes cleanly while remaining type-safe |
 | Domain identifier safety | `typing.NewType("TenantId", str)` | Zero runtime cost, stops swapping `UserId` and `TenantId` |
 
 ## Pydantic v2 & SQLAlchemy 2.x Boundary Patterns
 
 ```python
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class CustomerRow(Base):
+    __tablename__ = "customers"
+    id: Mapped[str] = mapped_column(primary_key=True)
+    name: Mapped[str]
+    plan: Mapped[str]
 
 
 class CustomerIn(BaseModel):

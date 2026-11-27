@@ -40,10 +40,11 @@ project(
     meson_version: '>=1.6.0',
     # Derive the version from the latest git tag via vcs-versioning. It falls
     # back to the sdist's PKG-INFO when building outside a git checkout.
-    # find_program resolves meson-python's native-file 'python' (the build
-    # interpreter with the versioning deps) ahead of a bare PATH 'python3'.
+    # Listing 'python' first lets Meson resolve meson-python's native-file
+    # [binaries] python entry (the build venv interpreter with vcs-versioning)
+    # ahead of a bare PATH 'python3'.
     version: run_command(
-        find_program('python3', 'python', version: '>= 3.11'),
+        find_program('python', 'python3', version: '>= 3.11'),
         '-m', 'vcs_versioning',
         check: true,
     ).stdout().strip(),
@@ -57,12 +58,12 @@ project(
 
 Why each piece matters:
 
-- **`find_program('python3', 'python', version: '>= 3.11')`** — meson-python
-  injects a *native file* pointing at the build interpreter, the one that has the
-  `vcs-versioning` dependency from `build-system.requires`. Listing `python3`
-  then `python` lets Meson resolve that injected interpreter ahead of an
-  unrelated bare `python3` on `PATH`. The `version:` constraint guards the
-  minimum.
+- **`find_program('python', 'python3', version: '>= 3.11')`** — meson-python
+  injects a *native file* with a `[binaries] python` entry pointing at the build
+  venv interpreter that has `vcs-versioning` from `build-system.requires`.
+  Listing `'python'` **first** ensures Meson resolves that injected interpreter
+  ahead of an unrelated bare `python3` on `PATH` (falling back to `'python3'`
+  only outside meson-python). The `version:` constraint guards the minimum.
 - **`-m vcs_versioning`** — runs the tool as a module; it prints the derived
   version (git tag + distance) to stdout.
 - **`check: true`** — a failed version computation aborts the build loudly rather
@@ -88,13 +89,17 @@ pycxxfilt ships a single stable-ABI wheel per platform:
 - cibuildwheel opts the floor interpreter into the stable ABI:
 
 ```toml
+[tool.cibuildwheel]
+build = ["cp311-*", "cp314t-*"]   # cp311-abi3 covers GIL 3.11+; build cp314t separately
+
 [[tool.cibuildwheel.overrides]]
 select = "cp311-*"
 config-settings = { setup-args = "-Dpython.allow_limited_api=true" }
 ```
 
 Building the abi3 wheel on CPython 3.11 tags it `cp311-abi3`, loadable on 3.11+.
-Keep limited-API off free-threaded interpreters (they don't support it).
+Keep limited-API off free-threaded builds **before Python 3.15** (`cp313t`/`cp314t`
+do not support it; Python 3.15+ adds `abi3t` via `meson-python>=0.21.0`).
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/port-to-meson-python/reference/example.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-meson-python/reference/example.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): corrected `find_program('python', 'python3', ...)` ordering and explanation to resolve meson-python's native-file interpreter, added `[tool.cibuildwheel]` `build` scope and Python 3.15 `abi3t` note, and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

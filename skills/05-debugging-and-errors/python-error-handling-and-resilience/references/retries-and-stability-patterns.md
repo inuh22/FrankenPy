@@ -9,9 +9,9 @@
 | HTTP `400`, `401`, `403`, `404`, `422` | **No** | Client/auth/validation bug; retrying amplifies load |
 | `POST` mutation without `Idempotency-Key` | **No** | Risks duplicate charges, emails, or records |
 
-## Exponential Backoff with Full Jitter
+## Exponential Backoff with Jitter
 
-Never use fixed-interval retries (`wait_fixed(1)`): synchronized retries create thundering herds that keep recovering dependencies down. Always use `tenacity.wait_exponential_jitter(initial=0.5, max=15.0)` with a bounded `stop_after_attempt(3..5)` and an overall wall-clock deadline (`stop_after_delay`).
+Never use fixed-interval retries (`wait_fixed(1)`): synchronized retries create thundering herds that keep recovering dependencies down. Always use `tenacity.wait_exponential_jitter(initial=0.5, max=15.0)` (additive random jitter) with a bounded `stop_after_attempt(3..5)` combined with an overall wall-clock deadline (`stop_after_delay`).
 
 ## Circuit Breaker & Bulkhead Patterns
 

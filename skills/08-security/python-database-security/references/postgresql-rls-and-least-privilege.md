@@ -9,9 +9,11 @@ ALTER TABLE invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE invoices FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON invoices
-  USING (tenant_id = current_setting('app.current_tenant_id', true)::uuid)
-  WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true)::uuid);
+  USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 ```
+
+> **Pool-recycle safety:** After a `SET LOCAL` transaction ends or rolls back on a pooled PostgreSQL connection, `current_setting('app.current_tenant_id', true)` returns `''` (not `NULL`). Wrapping with `NULLIF(..., '')` prevents `22P02` (`invalid input syntax for type uuid: ""`) and cleanly evaluates to fail-closed (`0` rows).
 
 ```python
 from contextlib import contextmanager

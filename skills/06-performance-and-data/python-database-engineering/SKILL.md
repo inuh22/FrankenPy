@@ -77,9 +77,13 @@ in a single deploy while old app instances are still running:
 1. **Expand:** Add nullable new column / new table / `CONCURRENTLY` index; deploy
    app writing to both old and new shapes.
 2. **Backfill:** Migrate historical rows in bounded batches with throttling.
-3. **Contract:** Switch reads to the new column, add `NOT NULL` (`NOT VALID`
-   then `VALIDATE CONSTRAINT` in PostgreSQL to avoid long `ACCESS EXCLUSIVE`
-   locks), then drop the obsolete column in a later release.
+3. **Contract:** Switch reads to the new column, enforce non-null without long
+   `ACCESS EXCLUSIVE` locks (on **PostgreSQL ≤ 17**: add
+   `CHECK (col IS NOT NULL) NOT VALID`, run `VALIDATE CONSTRAINT` in a separate
+   transaction, then `ALTER COLUMN col SET NOT NULL` and drop the redundant
+   check; on **PostgreSQL 18+**: `ALTER TABLE ... ADD CONSTRAINT ... NOT NULL col NOT VALID`
+   followed by `VALIDATE CONSTRAINT`), then drop the obsolete column in a later
+   release.
 
 ## 4. Redis Caching Discipline
 

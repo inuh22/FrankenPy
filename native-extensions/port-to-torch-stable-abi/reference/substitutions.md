@@ -12,7 +12,7 @@ Look these up while doing the mechanical rewrite. Traps are called out in
 | `<c10/cuda/CUDAGuard.h>`, `<c10/core/DeviceGuard.h>` | `<torch/csrc/stable/accelerator.h>` |
 | `<c10/util/Half.h>`, `<c10/util/BFloat16.h>` | `<torch/headeronly/util/Half.h>`, `<torch/headeronly/util/BFloat16.h>` |
 | `<c10/core/ScalarType.h>` | `<torch/headeronly/core/ScalarType.h>` |
-| `<c10/cuda/CUDAException.h>` | `<torch/csrc/inductor/aoti_torch/c/shim.h>` (stream shim) |
+| `<c10/cuda/CUDAException.h>` | `<torch/headeronly/macros/Macros.h>` / `<torch/csrc/stable/macros.h>` (`STD_TORCH_CHECK`, `TORCH_ERROR_CODE_CHECK`, `STD_CUDA_CHECK`, `STD_CUDA_KERNEL_LAUNCH_CHECK`) + `<torch/csrc/inductor/aoti_torch/c/shim.h>` (stream shim) |
 
 For an abi3 module also `#include <Python.h>` **first**, before any torch header.
 
@@ -69,8 +69,10 @@ If a method has no stable equivalent, use the dispatcher escape hatch in `ports.
 torch::stable::accelerator::DeviceGuard guard(t.get_device_index());
 
 // current CUDA stream — via the AOTI shim (needs -DUSE_CUDA, on CUDA and ROCm)
-cudaStream_t stream;
-TORCH_ERROR_CODE_CHECK(aoti_torch_get_current_cuda_stream(t.get_device_index(), (void**)&stream));
+// Pass &raw_stream (void**) rather than (void**)&stream to avoid strict-aliasing UB.
+void* raw_stream = nullptr;
+TORCH_ERROR_CODE_CHECK(aoti_torch_get_current_cuda_stream(t.get_device_index(), &raw_stream));
+cudaStream_t stream = static_cast<cudaStream_t>(raw_stream);
 ```
 
 For Torch ≥ 2.13 you may instead use
@@ -157,4 +159,4 @@ Factor these into your shared helper header (DRY) — every `.cu` launch site us
 them.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/port-to-torch-stable-abi/reference/substitutions.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-torch-stable-abi/reference/substitutions.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): clarified `<c10/cuda/CUDAException.h>` replacement headers (`STD_CUDA_CHECK`/`STD_CUDA_KERNEL_LAUNCH_CHECK` in `macros.h` alongside the AOTI stream shim), eliminated strict-aliasing UB in `aoti_torch_get_current_cuda_stream` via a `void*` temporary + `static_cast<cudaStream_t>`, and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

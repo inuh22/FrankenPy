@@ -53,7 +53,10 @@ def build_mtls_client(
 ```
 
 Never disable verification (`verify=False`, `CERT_NONE`, `check_hostname=False`)
-in production or staging.
+in production or staging. *(FIPS / RHEL crypto-policies note: on hosts governed
+by `/etc/crypto-policies`, omit hardcoded `ctx.minimum_version` / cipher-list
+overrides and rely on system defaults via `truststore`; see
+[python-crypto-and-fips-audit](../../skills/08-security/python-crypto-and-fips-audit/SKILL.md).)*
 
 ## 2. Python mTLS Server (`ssl.Purpose.CLIENT_AUTH` / `uvicorn`)
 
@@ -80,9 +83,13 @@ def build_mtls_server_context(
 ```
 
 With `uvicorn`: pass `--ssl-keyfile`, `--ssl-certfile`, `--ssl-ca-certs`, and
-`--ssl-cert-reqs 2` (`ssl.CERT_REQUIRED`). Extract the verified client SAN/CN
-or SPIFFE URI from the peer certificate to enforce **authorization** (mTLS
-proves identity; still enforce an explicit caller allowlist!).
+`--ssl-cert-reqs 2` (`ssl.CERT_REQUIRED`). Note that stock Uvicorn's ASGI scope
+does not forward the TLS peer certificate dict to app handlers — to authorize
+callers by client SAN/CN or SPIFFE URI, terminate mTLS at a trusted sidecar/proxy
+(Envoy/Nginx) that strips and sets verified client-cert headers over a private
+loopback/mesh hop, or use an ASGI server supporting the ASGI TLS extension
+(e.g., Hypercorn). Always enforce an explicit caller allowlist (mTLS proves
+identity, not authorization).
 
 ## 3. OS Trust Store (`truststore`) & Short-Lived Cert Rotation
 
@@ -104,4 +111,4 @@ proves identity; still enforce an explicit caller allowlist!).
 - [mTLS Rotation, SAN Authorization & Service-Mesh Deployment Notes](references/mtls-rotation-and-mesh.md)
 
 ---
-_Provenance: Python-first security rewrite from `software-engineering-skills/plugins/devops/skills/mtls-configuration` (MIT) and `tiran_agent-skills/skills/crypto-fips-audit/reference/trust-store.md` (Apache-2.0, Copyright Christian Heimes). Added Python `ssl`/`httpx`/`uvicorn` mTLS code, `truststore` guidance, and production warnings against dev-only SPIRE `sqlite3`/`memory`/stale-image configs. See [SOURCES.md](../../SOURCES.md)._
+_License & Provenance: Distributed under the MIT License ([LICENSES/MIT.txt](../../LICENSES/MIT.txt)). Python-first security rewrite from `software-engineering-skills/plugins/devops/skills/mtls-configuration` (MIT) and `tiran_agent-skills/skills/crypto-fips-audit/reference/trust-store.md` (Apache-2.0, Copyright Christian Heimes; conceptual provenance only — independently authored under MIT). Added Python `ssl`/`httpx`/`uvicorn` mTLS code, `truststore` guidance, and production warnings against dev-only SPIRE `sqlite3`/`memory`/stale-image configs. See [SOURCES.md](../../SOURCES.md)._

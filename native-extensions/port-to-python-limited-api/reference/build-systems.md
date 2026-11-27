@@ -126,8 +126,8 @@ setup(ext_modules=[ext], options={"bdist_wheel": {"py_limited_api": "cp312"}})
 Cython is a code generator; you enable the limited API on the generated C:
 
 ```meson
-# meson
-py.extension_module('_mymod', cython_gen.process('mymod.pyx'), limited_api: '3.12')
+# meson (enable the built-in 'cython' language in project('mypkg', 'c', 'cython'))
+py.extension_module('_mymod', 'mymod.pyx', limited_api: '3.12', install: true)
 ```
 
 or the setuptools `Extension(..., py_limited_api=True, define_macros=[("Py_LIMITED_API",
@@ -143,9 +143,9 @@ After building, confirm the pieces agree:
 
 ```bash
 uv build
-ls dist/                       # expect *-cp312-abi3-*.whl  (or *-cp315-abi3.abi3t-*.whl)
-uvx abi3audit dist/*.whl       # fails if a symbol is newer than the declared floor
+ls dist/                                       # expect *-cp312-abi3-*.whl (or *-cp315-abi3.abi3t-*.whl)
+uvx --from 'abi3audit==0.0.19' abi3audit dist/*.whl  # pin tool version; fails if a symbol exceeds floor
 ```
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Adapted from `tiran_agent-skills/skills/port-to-python-limited-api/reference/build-systems.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): corrected 3 `meson.build` code-fence labels from `python` to `meson` and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Adapted from `tiran_agent-skills/skills/port-to-python-limited-api/reference/build-systems.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): corrected 3 `meson.build` code-fence labels from `python` to `meson`, replaced undefined `cython_gen.process(...)` with Meson's built-in `'cython'` language + `install: true`, pinned `uvx abi3audit` example, and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

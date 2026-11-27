@@ -29,9 +29,15 @@ def benchmark(fn: Callable[[], object], *, rounds: int = 5) -> list[float]:
   ```bash
   py-spy record -o flamegraph.svg --pid <PID> --duration 30
   ```
-- **CPU + Native + Memory together (`scalene`):**
+- **Stdlib zero-overhead sampling (Python 3.15+):**
   ```bash
-  scalene --cli --reduced-profile app_bench.py
+  python3 -m profiling.sampling run app_bench.py
+  ```
+- **CPU + Native + Memory together (`scalene` 2.x):**
+  ```bash
+  scalene run app_bench.py
+  scalene view --cli --reduced
+  # (Legacy Scalene 1.x used: scalene --cli --reduced-profile app_bench.py)
   ```
 
 ## 3. Memory Profiling & Leak Hunting

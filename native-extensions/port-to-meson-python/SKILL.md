@@ -167,10 +167,12 @@ system), meson-python reads the version straight from `project(... version:
 project('mypkg', 'c',
     meson_version: '>=1.6.0',
     # Derive the version from the latest git tag; falls back to the sdist's
-    # PKG-INFO outside a git checkout. find_program picks meson-python's build
-    # interpreter (which has the versioning dep) over a bare PATH python3.
+    # PKG-INFO outside a git checkout. Passing `'python'` to `find_program`
+    # resolves the native-file `[binaries] python` entry set by meson-python
+    # (the build venv interpreter that has `vcs-versioning`), whereas listing
+    # `'python3'` first would bypass it and pick a bare PATH interpreter.
     version: run_command(
-        find_program('python3', 'python', version: '>= 3.11'),
+        find_program('python', version: '>= 3.11'),
         '-m', 'vcs_versioning',
         check: true,
     ).stdout().strip(),
@@ -275,16 +277,22 @@ limited-api = true             # wheel ABI tag becomes abi3
 Make it opt-in and free-threading-safe by adding
 `default_options: ['python.allow_limited_api=false']` to `project()`, then enable
 per build: `-Csetup-args=-Dpython.allow_limited_api=true`. Free-threaded CPython
-(3.13/3.14) does **not** support the limited API — keep it off there. The wheel's
-Python tag follows the *build* interpreter, so build on the oldest CPython you
-support (e.g. `cp311-abi3`). pycxxfilt does exactly this (`reference/example.md`).
+**before 3.15** (3.13t/3.14t) does **not** support the limited API — keep it off
+there (from Python 3.15, `meson-python>=0.21.0` supports `abi3t`; see
+`port-to-python-limited-api`). The wheel's Python tag follows the *build*
+interpreter, so build on the oldest CPython you support (e.g. `cp311-abi3`).
+pycxxfilt does exactly this (`reference/example.md`).
 
 ## 10. Wheels / CI
 
-Drive `cibuildwheel` from `pyproject.toml`. For abi3, build the stable-ABI wheel
-only on your floor Python and audit it:
+Drive `cibuildwheel` from `pyproject.toml`. For abi3, limit GIL builds to your
+floor Python (so CI does not redundantly build version-specific GIL wheels),
+enable limited API on that floor, and audit the wheel:
 
 ```toml
+[tool.cibuildwheel]
+build = ["cp311-*", "cp314t-*"]   # cp311-abi3 covers GIL 3.11+; build cp314t separately
+
 [[tool.cibuildwheel.overrides]]
 select = "cp311-*"
 config-settings = { setup-args = "-Dpython.allow_limited_api=true" }
@@ -293,7 +301,7 @@ config-settings = { setup-args = "-Dpython.allow_limited_api=true" }
 Add `abi3audit` (abi3) or `auditwheel`/`delocate` (manylinux/macOS) as the gate.
 For the publish/release half — building wheels from the sdist, Trusted Publishing
 to PyPI, hardened permissions — see
-[`secure-python-release-pipeline`](../../skills/07-tooling-and-packaging/python-release-pipeline/SKILL.md).
+[`python-release-pipeline`](../../skills/07-tooling-and-packaging/python-release-pipeline/SKILL.md).
 
 ## 11. Verify and delete the old build
 
@@ -313,4 +321,4 @@ tests pass; editable install rebuilds on import; and, if targeted, one abi3 whee
 across Python versions.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-meson-python/SKILL.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative paths for `native-extensions/` layout (`../../GUARDRAILS.md` and FrankenPy skill links) and appended this provenance footer. See [../LICENSE](../LICENSE), [../../LICENSES/Apache-2.0.txt](../../LICENSES/Apache-2.0.txt), [../../NOTICE](../../NOTICE), and [../../SOURCES.md](../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-meson-python/SKILL.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative paths and link labels for `native-extensions/` layout (`../../GUARDRAILS.md` and `python-release-pipeline`), corrected `find_program('python', ...)` in the `vcs_versioning` snippet so meson-python's native-file build interpreter is used, added `[tool.cibuildwheel]` `build` filter and Python 3.15 `abi3t` clarification, and appended this provenance footer. See [../LICENSE](../LICENSE), [../../LICENSES/Apache-2.0.txt](../../LICENSES/Apache-2.0.txt), [../../NOTICE](../../NOTICE), and [../../SOURCES.md](../../SOURCES.md)._

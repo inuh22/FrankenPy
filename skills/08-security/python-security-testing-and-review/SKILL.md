@@ -41,7 +41,7 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) for shared operating rul
 1. **Automated Static Baseline (pinned tool versions):**
    ```bash
    uv run ruff check --select S src/                      # fast Bandit-equivalent lint
-   uvx --from 'bandit==1.8.3' bandit -r src/ -ll          # medium/high confidence AST scan
+   uvx --from 'bandit==1.9.4' bandit -r src/ -ll          # medium/high confidence AST scan (>=1.9.0 required for Python 3.14+)
    # Optional deeper taint/dataflow rules (when installed):
    # semgrep --config p/python --config p/owasp-top-ten --config p/crypto src/
    ```

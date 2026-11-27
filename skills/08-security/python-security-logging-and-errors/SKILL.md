@@ -54,9 +54,9 @@ sensitive/PII. Log only opaque identifiers (`user_id`, `tenant_id`,
 `correlation_id`, action, resource ID, outcome).
 
 ```python
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
+import re
 from typing import Any
-import structlog
 
 _REDACTED_KEYS: frozenset[str] = frozenset({
     "password",
@@ -66,14 +66,53 @@ _REDACTED_KEYS: frozenset[str] = frozenset({
     "access_token",
     "refresh_token",
     "api_key",
+    "apikey",
     "authorization",
     "cookie",
-    "set-cookie",
+    "set_cookie",
+    "private_key",
+    "client_secret",
+    "jwt",
+    "session_id",
+    "csrf_token",
     "email",
     "phone",
     "ssn",
+    "credit_card",
     "card_number",
+    "iban",
 })
+_SENSITIVE_KEY_PARTS: tuple[str, ...] = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "private_key",
+    "authorization",
+    "cookie",
+)
+_BEARER_RE = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")
+_DSN_CRED_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s:@]*:[^/\s@]+)@")
+_CTRL_RE = re.compile(r"[\r\n\x00-\x1f\x7f]")
+_CTRL_KEEP_NL_RE = re.compile(r"[\r\x00-\x09\x0b-\x1f\x7f]")
+_MAX_SCRUB_DEPTH = 16
+
+
+def _is_sensitive_key(key: Any) -> bool:
+    normalized = str(key).strip().lower().replace("-", "_")
+    if normalized in _REDACTED_KEYS:
+        return True
+    padded = f"_{normalized}_"
+    return any(f"_{part}_" in padded for part in _SENSITIVE_KEY_PARTS)
+
+
+def _scrub_string(value: str, *, preserve_newlines: bool = False) -> str:
+    cleaned = _BEARER_RE.sub(r"\1 [REDACTED]", value)
+    cleaned = _DSN_CRED_RE.sub(r"\1[REDACTED]@", cleaned)
+    ctrl_re = _CTRL_KEEP_NL_RE if preserve_newlines else _CTRL_RE
+    return ctrl_re.sub(" ", cleaned)
 
 
 def redact_sensitive_fields(
@@ -81,24 +120,62 @@ def redact_sensitive_fields(
     _method_name: str,
     event_dict: MutableMapping[str, Any],
 ) -> MutableMapping[str, Any]:
-    """Structlog processor that recursively redacts secrets and PII before output."""
-    def _scrub(obj: Any) -> Any:
-        if isinstance(obj, dict):
-            return {
-                k: "[REDACTED]" if str(k).lower() in _REDACTED_KEYS else _scrub(v)
-                for k, v in obj.items()
-            }
-        if isinstance(obj, list):
-            return [_scrub(item) for item in obj]
+    """Structlog processor that recursively redacts secrets and PII safely.
+
+    Register this processor AFTER `structlog.processors.format_exc_info` (and wire
+    it into `structlog.stdlib.ProcessorFormatter` for stdlib loggers) so rendered
+    tracebacks and exception messages are also scrubbed before serialization.
+    """
+
+    def _scrub(obj: Any, *, seen: set[int], depth: int, preserve_newlines: bool = False) -> Any:
+        if depth > _MAX_SCRUB_DEPTH:
+            return "[TRUNCATED]"
+        if isinstance(obj, str):
+            return _scrub_string(obj, preserve_newlines=preserve_newlines)
+        if isinstance(obj, BaseException):
+            return f"{type(obj).__name__}: {_scrub_string(str(obj))}"
+        if isinstance(obj, (Mapping, list, tuple, set, frozenset)):
+            obj_id = id(obj)
+            if obj_id in seen:
+                return "[CYCLE]"
+            seen.add(obj_id)
+            try:
+                if isinstance(obj, Mapping):
+                    return {
+                        k: "[REDACTED]"
+                        if _is_sensitive_key(k)
+                        else _scrub(v, seen=seen, depth=depth + 1)
+                        for k, v in obj.items()
+                    }
+                if isinstance(obj, list):
+                    return [_scrub(item, seen=seen, depth=depth + 1) for item in obj]
+                if isinstance(obj, tuple):
+                    return tuple(_scrub(item, seen=seen, depth=depth + 1) for item in obj)
+                if isinstance(obj, set):
+                    return {_scrub(item, seen=seen, depth=depth + 1) for item in obj}
+                return frozenset(_scrub(item, seen=seen, depth=depth + 1) for item in obj)
+            finally:
+                seen.discard(obj_id)
         return obj
 
+    seen: set[int] = {id(event_dict)}
     for key in list(event_dict.keys()):
-        if key.lower() in _REDACTED_KEYS:
+        if _is_sensitive_key(key):
             event_dict[key] = "[REDACTED]"
         else:
-            event_dict[key] = _scrub(event_dict[key])
+            event_dict[key] = _scrub(
+                event_dict[key],
+                seen=seen,
+                depth=1,
+                preserve_newlines=(str(key) == "exception"),
+            )
     return event_dict
 ```
+
+- **Processor ordering & stdlib logs:** Place `redact_sensitive_fields` **after**
+  `structlog.processors.format_exc_info` and before `JSONRenderer()`, and wire it
+  into `structlog.stdlib.ProcessorFormatter` so third-party stdlib log records
+  and formatted tracebacks are scrubbed too.
 
 - **Log-injection defense:** Emitting structured JSON via `structlog.processors.JSONRenderer()`
   escapes newlines (`\r`, `\n`), preventing forged multi-line log entries.
@@ -148,7 +225,7 @@ def build_safe_500_response(exc: Exception, *, correlation_id: str | None = None
 - **BAD — Returning raw exceptions to clients:** `return {"error": str(exc)}, 500` (leaks SQL, paths, stack internals).
 - **BAD — Logging raw `user.__dict__`, `request.headers`, tokens, or `user.email` in plaintext.**
 - **BAD — Fail-open `except Exception: return True`** inside an authorization or validation check.
-- **BAD — Dumping `env | grep SECRET` during incident debugging** (use `${VAR:+SET}${VAR:-UNSET}` presence checks only).
+- **BAD — Dumping `env | grep SECRET` during incident debugging** (use presence-only checks such as `[ -n "${VAR:-}" ] && printf 'SET\n' || printf 'UNSET\n'` — never combine `${VAR:+SET}` with `${VAR:-UNSET}`, which prints the raw secret value when set).
 
 ## References
 

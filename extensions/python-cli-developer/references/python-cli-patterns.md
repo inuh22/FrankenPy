@@ -17,14 +17,18 @@
 ## Testing CLIs Deterministically (`CliRunner` & `tmp_path`)
 
 ```python
+import json
 from typer.testing import CliRunner
 
 
 def test_cli_json_output_clean_stdout(tmp_path) -> None:
-    runner = CliRunner(mix_stderr=False)
-    result = runner.invoke(app, ["check", str(tmp_path), "--format", "json"])
+    # Click 8.2+ / modern Typer separate stdout and stderr by default (`mix_stderr` was removed).
+    runner = CliRunner()
+    # Single-command Typer apps omit the command name; include the subcommand name when app has multiple commands.
+    result = runner.invoke(app, [str(tmp_path), "--format", "json"])
     assert result.exit_code == 0
-    assert result.stdout.strip().startswith("{")
+    payload = json.loads(result.stdout)
+    assert payload == {"target": str(tmp_path), "ok": True}
 ```
 
 Verify both `stdout` (valid parseable JSON when `--format json` is passed) and `stderr` (error diagnostics without leaking secrets), plus `NO_COLOR=1` behavior.

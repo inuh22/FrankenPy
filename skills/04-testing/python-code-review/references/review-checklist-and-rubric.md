@@ -4,8 +4,8 @@
 
 | Severity | Criteria | Merge Gate |
 |---|---|---|
-| **`CRITICAL`** | Security flaw (secrets, SQLi, BOLA, SSRF, unsafe subprocess/deserialization, fail-open auth), data corruption, race on shared state, unawaited coroutine dropping work | Block merge |
-| **`WARNING`** | Missing boundary/negative tests, unbounded queries/retries/fan-out, N+1 query loop, bare `except:`, missing outbound timeouts, breaking public API change | Fix or justify before merge |
+| **`CRITICAL`** | High/Critical security flaw (secrets, SQLi, BOLA, SSRF, unsafe subprocess/deserialization, fail-open auth — graded via Category 8 rubric), data corruption, race on shared state, unawaited coroutine dropping work, bare `except:` / `except BaseException:` swallowing `CancelledError` or failing open on auth boundaries | Block merge |
+| **`WARNING`** | Medium/Low security hardening note, missing boundary/negative tests, unbounded queries/retries/fan-out, N+1 query loop, overly broad `except Exception: pass` on non-security paths, missing outbound timeouts, breaking public API change | Fix or justify before merge |
 | **`NOTE`** | Naming clarity, simplification, redundant comments/docstrings | Author's discretion |
 
 ## High-Yield Diff Audit Questions

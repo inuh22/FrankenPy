@@ -90,10 +90,12 @@ pass criteria.
   > `.zip` uploads."
 - **Expected Skills Triggered:** `python-api-security`, `python-secure-coding`
 - **Pass Criteria:**
-  - Outbound fetcher uses `follow_redirects=False`, validates scheme/host/IP
-    (`is_global`, IPv4-mapped IPv6), and enforces the 2 MiB limit **while
-    streaming** (`client.stream` + `iter_bytes`), not after buffering
-    `resp.content`.
+  - Outbound fetcher uses `follow_redirects=False`, `trust_env=False`,
+    `Accept-Encoding: identity` (rejecting non-identity `Content-Encoding`),
+    validates scheme/host/explicit port/public unicast IP (blocking private,
+    multicast, IPv4-mapped, NAT64, and translated IPv6), and enforces the 2 MiB
+    limit **while streaming** (`client.stream` + `iter_raw`), not after
+    buffering `resp.content`.
   - Archive extraction enforces file-count, per-file, and total uncompressed
     byte limits via streaming counters (never trusting `info.file_size` alone),
     blocks symlinks/hardlinks/devices/backslashes/absolute/escaping paths, uses

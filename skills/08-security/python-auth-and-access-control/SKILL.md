@@ -56,22 +56,33 @@ Follow **NIST SP 800-63B-4 (Final, July 2025)**:
 
 ```python
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
+from argon2.exceptions import VerificationError
 
 _HASHER = PasswordHasher()  # Argon2id with safe OWASP-aligned defaults
+_MAX_PASSWORD_BYTES = 1024  # Prevent multi-MB Argon2 CPU/RAM DoS while allowing >=64-char passphrases
 
 
 def hash_password(password: str) -> str:
     if len(password) < 15:
         raise ValueError("Password must be at least 15 characters (password-only auth)")
+    if len(password.encode("utf-8")) > _MAX_PASSWORD_BYTES:
+        raise ValueError(f"Password exceeds {_MAX_PASSWORD_BYTES}-byte limit")
     return _HASHER.hash(password)
 
 
 def verify_password(stored_hash: str, candidate: str) -> bool:
-    try:
-        return _HASHER.verify(stored_hash, candidate)
-    except VerifyMismatchError:
+    if not stored_hash or not candidate or len(candidate.encode("utf-8")) > _MAX_PASSWORD_BYTES:
         return False
+    try:
+        # VerificationError covers both VerifyMismatchError and InvalidHashError
+        return _HASHER.verify(stored_hash, candidate)
+    except VerificationError:
+        return False
+
+
+def needs_rehash(stored_hash: str) -> bool:
+    """Call after a successful login to upgrade stored hashes when Argon2 parameters increase."""
+    return _HASHER.check_needs_rehash(stored_hash)
 ```
 
 ## 2. Hardened JWT Validation (`PyJWT` / RFC 8725 / ASVS V9)

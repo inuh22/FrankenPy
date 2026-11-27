@@ -11,7 +11,7 @@ constrained**, and **how approval is scoped by purpose** — all mapped onto how
 approved set lives in **SP 800-140C** + the component standards (FIPS 197/180-4/186-5/
 202/203-205, SP 800-38x/56x/90x/108/131A/132) and is enforced by **CAVP** testing.
 So "140-3 added/removed X" means "the approved set evolved across the 140-3 era."
-**Current as of September 2026** — re-verify dates/verdicts against NIST/OpenSSL.
+**Current as of November 2026** (incorporating upstream OpenSSL FIPS Provider 3.1.2 `#4985` and 3.5.9 `#5586` CMVP validations) — always re-verify live dates/verdicts against the NIST CMVP database.
 
 > **"Not approved" ≠ insecure or slow.** Many algorithms flagged *not approved* in
 > the tables below — **X25519/X448 key agreement, ChaCha20-Poly1305, BLAKE2/BLAKE3,
@@ -23,7 +23,7 @@ So "140-3 added/removed X" means "the approved set evolved across the 140-3 era.
 > allowlist, **not** a ranking of cryptographic quality. The inverse has happened:
 > Dual_EC_DRBG was FIPS-approved for a decade while backdoored. So a "not approved"
 > row is a **compliance** blocker on a FIPS host, not a "weak crypto" finding — keep
-> the two apart (SKILL step 8). Full treatment: `fips-primer.md` → "'Not approved' is
+> the two apart (see "Keep Three Finding Classes Strictly Distinct" in `SKILL.md`). Full treatment: `fips-primer.md` → "'Not approved' is
 > an allowlist status, not 'insecure'."
 
 ## 1. What changed 140-2 → 140-3 (developers & packagers)
@@ -69,8 +69,10 @@ OpenSSL 3 splits algorithms into **providers**:
 | 9.0–9.6 | 3.0.x | standalone `fips` provider RPM (since 9.2) | **140-3** (first-ever) | #4746 (9.0), #4857 (9.2–9.6) |
 | **9.7 / 9.8** | base lib **rebased to 3.5** (also NSS; 9.8 adds GnuTLS) | `fips` provider is the **reused 3.0.7 validated module** (not 3.5) | **140-3**; PQC (non-FIPS) **opt-in** via `DEFAULT:PQ` | #4857 lineage |
 | 10.0–10.1 | 3.x | reuses the RHEL 9 `fips` provider | **140-3 only** | (reused) |
-| 10.2 | 3.5 | `fips` provider | **140-3**; PQC **on by default** (`DEFAULT`) | |
-| upstream | 3.0 / 3.5 | `fips.so` provider | 3.0 module = 140-2 | #4282 (3.0) |
+| 10.2 | 3.5 | `fips` provider | **140-3**; PQC **on by default** (`DEFAULT`) | check live RHEL CMVP listing |
+| upstream | 3.0 / 3.1.2 / 3.5.9 | `fips.so` provider | 3.0 = 140-2 (Historical); 3.1.2 & 3.5.9 = **140-3** | #4282 (3.0, Historical), **#4985** (3.1.2, valid to 2030-03-10), **#5586** (3.5.9, validated 2026-11-13 to 2031-11-12; includes FIPS 203/204/205 ML-KEM/ML-DSA/SLH-DSA) |
+
+> **Upstream vs. RHEL OE scoping:** Upstream OpenSSL CMVP certificates (`#4985`, `#5586`) validate the upstream module only on its tested operating environments — on RHEL/OpenShift hosts, compliance still attaches to Red Hat's own validated `fips` provider RPMs and RHEL OEs. Always verify live certificate and OE status in the CMVP database.
 
 Packaging notes: `cryptography` PyPI wheels bundle their **own static OpenSSL** — that
 crypto is **outside** the system `fips` provider, so it's a *module* finding regardless
@@ -271,4 +273,4 @@ only works when the **host** is the same RHEL version — prefer the in-containe
 - AWS-LC (separate module) — [AWS-LC is now FIPS 140-3 certified](https://aws.amazon.com/blogs/security/aws-lc-is-now-fips-140-3-certified/), [AWS-LC FIPS 3.0 with ML-KEM](https://aws.amazon.com/blogs/security/aws-lc-fips-3-0-first-cryptographic-library-to-include-ml-kem-in-fips-140-3-validation/), [CMVP security policy #4816 (OEs = Amazon Linux/Ubuntu)](https://csrc.nist.gov/CSRC/media/projects/cryptographic-module-validation-program/documents/security-policies/140sp4816.pdf); rustls uses `aws-lc-rs` as its [default provider](https://docs.rs/rustls/latest/rustls/crypto/index.html).
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/crypto-fips-audit/reference/fips-140-3-and-openssl.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/crypto-fips-audit/reference/fips-140-3-and-openssl.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated step cross-references to match FrankenPy `SKILL.md` sections, added November 2026 upstream OpenSSL FIPS 140-3 CMVP addendum (`#4985` v3.1.2 and `#5586` v3.5.9 with RHEL OE scoping caveat), and appended this provenance footer. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._

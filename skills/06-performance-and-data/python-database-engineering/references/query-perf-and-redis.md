@@ -21,7 +21,7 @@ Assert query counts in integration tests using SQLAlchemy's `before_cursor_execu
 
 
   def cache_set_json(redis_client, key: str, payload: dict, *, base_ttl: int = 300) -> None:
-      jitter = random.randint(0, max(1, base_ttl // 10))
+      jitter = random.randint(0, max(1, base_ttl // 10))  # noqa: S311 -- non-security TTL jitter
       redis_client.setex(key, base_ttl + jitter, json.dumps(payload))
   ```
 - **Stampede protection:** Use probabilistic early expiration or short single-flight locks (`SET lock_key 1 NX EX 5`) for expensive cache misses.

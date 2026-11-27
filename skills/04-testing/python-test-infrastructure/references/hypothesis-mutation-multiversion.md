@@ -24,6 +24,7 @@ Convert every real bug uncovered by Hypothesis into a permanent `@pytest.mark.pa
 Full-repo mutation testing is slow; target high-value modules (authz checks, parsers, state machines, billing math):
 
 ```toml
+# Requires mutmut >= 3.0 (Linux/macOS fork support; mutmut 2.x used comma-separated strings in setup.cfg)
 [tool.mutmut]
 paths_to_mutate = ["src/my_package/authz.py", "src/my_package/parsers.py"]
 tests_dir = ["tests/"]

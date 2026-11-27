@@ -3,7 +3,7 @@
 A **bundled CA trust store** — Python `certifi`, Rust `webpki-roots`, or a `*.pem`/
 `ca-bundle.crt` shipped inside a wheel/binary — is a recurring finding that is
 routinely **misfiled**. This lens says *which* compliance regime governs it, how to
-flag it, and how to remediate. Backs SKILL step 6 (CA trust) and the `certifi`/
+flag it, and how to remediate. Backs the CA trust audit workflow in `SKILL.md` and the `certifi`/
 `webpki-roots` entries in `python-audit.md` / `native-crypto.md`.
 
 **One-liner:** it is **not** a FIPS-140 issue and **not** a crypto-policies issue —
@@ -93,7 +93,7 @@ ship" in SKILL.)
 
 ## Classify & report
 
-- **Class:** system-integration / trust-management (SKILL step 8, class 2) — **not**
+- **Class:** system-integration / trust-management (class 2 in `SKILL.md`) — **not**
   FIPS-140 (class 1) and **not** weak-crypto (class 3, unless it degenerates into
   `verify=False`).
 - **Severity by regime:** distro-hygiene (low) < STIG/CC compliance finding (in those
@@ -102,4 +102,4 @@ ship" in SKILL.)
   not a certification.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/crypto-fips-audit/reference/trust-store.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/crypto-fips-audit/reference/trust-store.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated step cross-references to match FrankenPy `SKILL.md` sections and appended this provenance footer. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._

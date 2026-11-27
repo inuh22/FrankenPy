@@ -80,4 +80,4 @@ see [`references/precommit-recipes-and-ci.md`](references/precommit-recipes-and-
 - Read-only auditors: [`scripts/check_ruff_config.py`](scripts/check_ruff_config.py), [`scripts/check_precommit_config.py`](scripts/check_precommit_config.py)
 
 ---
-_Provenance: Consolidated from `paldom_python-skills/python-lint` & `python-precommit` (MIT, Copyright Paldom; added `"S"` security rule default and remediated SEC-15 unpinned `@v7` CI action) and `tiran_agent-skills/bootstrap-python-project` (Apache-2.0, Copyright Christian Heimes). See [SOURCES.md](../../../SOURCES.md)._
+_License & Provenance: Distributed under the MIT License ([LICENSES/MIT.txt](../../../LICENSES/MIT.txt)). Consolidated from `paldom_python-skills/python-lint` & `python-precommit` (MIT, Copyright Paldom; added `"S"` security rule default and remediated SEC-15 unpinned `@v7` CI action) and `tiran_agent-skills/bootstrap-python-project` (Apache-2.0, Copyright Christian Heimes; conceptual lineage only). See [SOURCES.md](../../../SOURCES.md)._

@@ -69,14 +69,16 @@ one crashes). Audit each of these by hand:
 | --- | --- | --- |
 | `PyList_GET_ITEM` / `PyList_GetItem` | `PyList_GetItemRef` (3.13+) | `Py_DECREF` the result when done |
 | `PyDict_GetItem` (also swallows errors) | `PyDict_GetItemRef` (3.13+) | `Py_DECREF`; check for error |
-| `PyDict_GetItemWithError` | `PyDict_GetItemRef` | `Py_DECREF` |
-| `PyWeakref_GetObject` | `PyWeakref_GetRef` | `Py_DECREF` |
-| `PyImport_AddModule` | `PyImport_AddModuleRef` | `Py_DECREF` |
+| `PyDict_GetItemWithError` | `PyDict_GetItemRef` (3.13+) | `Py_DECREF` |
+| `PyWeakref_GetObject` | `PyWeakref_GetRef` (3.13+) | `Py_DECREF` |
+| `PyImport_AddModule` | `PyImport_AddModuleRef` (3.13+) | `Py_DECREF` |
 
 - **`PyModule_AddObject` → `PyModule_AddObjectRef`** flips the other way: the old one
-  **steals** your reference *only on success*, the new one **doesn't steal**. When you
-  migrate (recommended — the old contract is a classic leak-on-error), delete the
-  now-wrong `Py_DECREF` on the success path.
+  **steals** your reference *only on success*, whereas `PyModule_AddObjectRef` **never
+  steals** (it takes its own reference on success and leaves yours untouched either way).
+  When you migrate (recommended — the old contract is a classic leak-on-error), **add an
+  unconditional `Py_DECREF(obj)`** on both the success and error paths (otherwise you leak
+  your reference on success).
 - **Heap types hold a reference to their type.** After the static→heap conversion,
   `tp_traverse` must `Py_VISIT(Py_TYPE(self))` and `tp_dealloc` must
   `Py_DECREF(Py_TYPE(self))` (after untracking). Omit the visit → uncollectable
@@ -96,4 +98,4 @@ Step 9 has an easy temporary check to catch whatever slips through.
   `abi3audit` can't see that. Don't do it.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/port-to-python-limited-api/reference/api-substitutions.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-python-limited-api/reference/api-substitutions.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): corrected `PyModule_AddObjectRef` reference-counting guidance (unconditional `Py_DECREF` required because it never steals), added `(3.13+)` availability tags to all `*Ref` rows, and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

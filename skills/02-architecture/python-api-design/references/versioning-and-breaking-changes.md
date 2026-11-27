@@ -14,7 +14,7 @@
 
 1. Prefix major versions in the path: `/api/v1/...`, `/api/v2/...`.
 2. When deprecating `/api/v1/orders`, emit standard HTTP headers on every response:
-   - `Deprecation: @1767225600` (RFC 9745 Unix timestamp or `@<epoch>`)
+   - `Deprecation: @1767225600` (RFC 9745 Structured Field Date item: `@<epoch>` only — bare integers without `@` are invalid)
    - `Sunset: Wed, 01 Jul 2026 00:00:00 GMT` (RFC 8594 HTTP-date)
    - `Link: <https://docs.example.com/migrations/orders-v2>; rel="sunset"`
 3. Monitor traffic on deprecated routes via structured metrics before removing them.

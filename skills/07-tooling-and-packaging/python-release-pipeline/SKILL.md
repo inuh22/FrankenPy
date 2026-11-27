@@ -56,8 +56,11 @@ holds `id-token: write` or `contents: write`:
   (`v1.2.3`) — no version-bump commit needed, only changelog update + tag.
 - **Revoke legacy tokens:** After verifying OIDC Trusted Publishing works,
   delete any `PYPI_API_TOKEN` / `TWINE_PASSWORD` secrets from GitHub and PyPI.
-- **PyPI 14-day release lock:** Deleted versions on PyPI cannot be re-uploaded;
-  test first against TestPyPI if changing packaging layout.
+- **PyPI immutability & 14-day upload lock:** PyPI enforces two distinct
+  protections — **(1)** new files cannot be uploaded to any existing release
+  older than **14 days** (publish a new patch/minor version instead), and
+  **(2)** deleted filenames/versions can **never** be re-uploaded. Always test
+  packaging changes against TestPyPI first.
 - Audit your repo read-only before tagging:
   ```bash
   python3 scripts/check_release_setup.py --repo . --strict
@@ -70,4 +73,4 @@ holds `id-token: write` or `contents: write`:
 - Read-only auditor: [`scripts/check_release_setup.py`](scripts/check_release_setup.py)
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Provenance: Conservatively distributed under the Apache License, Version 2.0 pending any future legal clarification. Synthesized from `paldom_python-skills/python-release` (MIT, Copyright (c) 2026 Paldom) and `tiran_agent-skills/secure-python-release-pipeline` (Apache-2.0, Copyright Christian Heimes). Direct file-level inspection confirmed zero copied lines from `tiran_agent-skills`, but because the multi-stage `sdist → wheels-from-sdist → no-checkout publish` workflow structure presents provenance uncertainty relative to `tiran_agent-skills`, this file is distributed under Apache-2.0 (FrankenPy modifications: eliminated all legacy `PYPI_API_TOKEN` publishing, added `uv.lock` desync & Core Metadata 2.5 floors). Note: `scripts/check_release_setup.py` is MIT (`Copyright (c) 2026 Paldom`). See [LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../NOTICE), and [SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Conservatively distributed under the Apache License, Version 2.0 pending any future legal clarification. Synthesized from `paldom_python-skills/python-release` (MIT, Copyright (c) 2026 Paldom) and `tiran_agent-skills/secure-python-release-pipeline` (Apache-2.0, Copyright Christian Heimes). Direct file-level inspection confirmed zero copied lines from `tiran_agent-skills`, but because the multi-stage `sdist → wheels-from-sdist → no-checkout publish` workflow structure presents provenance uncertainty relative to `tiran_agent-skills`, this file is distributed under Apache-2.0 (FrankenPy modifications (Apache-2.0 §4(b)): eliminated all legacy `PYPI_API_TOKEN` publishing, added `uv.lock` desync & Core Metadata 2.5 floors, and distinguished PyPI's 14-day release-upload lock from permanent deleted-filename immutability). Note: `scripts/check_release_setup.py` is MIT (`Copyright (c) 2026 Paldom`). See [LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../NOTICE), and [SOURCES.md](../../../SOURCES.md)._

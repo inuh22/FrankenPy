@@ -70,4 +70,4 @@ python3 scripts/check_guardrails.py --root .
 - Read-only auditor: [`scripts/check_guardrails.py`](scripts/check_guardrails.py)
 
 ---
-_Provenance: Consolidated from `paldom_python-skills/agent-guardrails` (MIT, Copyright Paldom), `agent-skills-standard/common-agent-guardrails` (MIT), and `tiran_agent-skills/GUARDRAILS.md` (Apache-2.0, Copyright Christian Heimes). See [NOTICE](../../../NOTICE) and [SOURCES.md](../../../SOURCES.md)._
+_License & Provenance: Distributed under the MIT License ([LICENSES/MIT.txt](../../../LICENSES/MIT.txt)). Consolidated from `paldom_python-skills/agent-guardrails` (MIT, Copyright Paldom), `agent-skills-standard/common-agent-guardrails` (MIT), and `tiran_agent-skills/GUARDRAILS.md` (Apache-2.0, Copyright Christian Heimes; conceptual lineage only). See [NOTICE](../../../NOTICE) and [SOURCES.md](../../../SOURCES.md)._

@@ -97,7 +97,8 @@ For a **limited-API / older-Python fallback**, use numpy's portable macro patter
 
 ```c
 #ifdef NPY_USE_LEGACY_LOCK
-static PyThread_type_lock the_mutex;
+/* Allocate once during module init via PyThread_allocate_lock() before first LOCK(). */
+static PyThread_type_lock the_mutex = NULL;
 #define LOCK()   PyThread_acquire_lock(the_mutex, WAIT_LOCK)
 #define UNLOCK() PyThread_release_lock(the_mutex)
 #else
@@ -142,7 +143,8 @@ fill** (numpy `convert_datatype.c`): take the section, re-check whether another 
 filled it while you blocked, then populate.
 
 > Do not use `Py_REFCNT(op) == 1` as a thread-safe fast path — it is **not** reliable
-> on free-threaded builds; use `PyUnstable_Object_IsUniquelyReferenced()`.
+> on free-threaded builds; use `PyUnstable_Object_IsUniquelyReferenced()` (CPython
+> **3.14+**; guard with `#if PY_VERSION_HEX >= 0x030E0000` if also supporting 3.13t).
 
 ### Atomics and memory ordering
 
@@ -292,4 +294,4 @@ your C++ state. Tools, all no-ops on the GIL build:
   free-threading process-wide — in a multi-extension project, every one must be ported.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Source: `tiran_agent-skills/skills/port-to-free-threaded-python/reference/thread-safety.md` (Apache-2.0, Copyright Christian Heimes). Copied verbatim from upstream (appended provenance footer). See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-free-threaded-python/reference/thread-safety.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): noted `PyThread_allocate_lock()` initialization requirement for legacy `PyThread_type_lock`, noted CPython 3.14+ availability guard for `PyUnstable_Object_IsUniquelyReferenced()`, and appended this provenance footer. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._

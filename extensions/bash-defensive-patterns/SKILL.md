@@ -46,6 +46,9 @@ use a distinct variable like `WORK_DIR` so child tools don't break.)*
 
 - Always double-quote expansions (`"$src"`, `"$dst"`, `"${arr[@]}"`) and pass
   `--` before untrusted file arguments (`rm -rf -- "$dir"`, `cp -- "$a" "$b"`).
+  Note that `--` alone does not protect `find` predicates or `cd -- "-"`
+  (which jumps to `$OLDPWD`); prefix relative operands with `./` (e.g.
+  `find "./${input_dir#./}" ...`, `cd -- "./$dir"`) when paths may begin with `-`.
 - Require mandatory env vars cleanly: `: "${TARGET_ENV:?TARGET_ENV is required}"`.
 - Read files/paths safely with NUL delimiters (`-print0` + `IFS= read -r -d ''`):
   ```bash
@@ -63,7 +66,7 @@ use a distinct variable like `WORK_DIR` so child tools don't break.)*
   `${{ ... }}` expressions directly into bash code.
 - **NEVER echo or log secrets** (`set -x` prints expanded secret variables to
   CI logs — never enable `set -x` when secrets are in scope; use presence-only
-  checks `${SECRET:+SET}${SECRET:-UNSET}`).
+  checks such as `[ -n "${SECRET:-}" ] && printf 'SET\n' || printf 'UNSET\n'`).
 - **Always run `shellcheck`** on every `.sh` file in pre-commit and CI.
 - **Atomic writes:** Write to a sibling temp file created via `mktemp` in the
   same directory, then `mv -f -- "$tmp" "$target"`.

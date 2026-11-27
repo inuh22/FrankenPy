@@ -8,11 +8,11 @@ Always resolve both the base directory and target path, then verify containment 
 from pathlib import Path
 
 def safe_resolve_child(base_dir: Path, untrusted_rel: str) -> Path:
-    if "\x00" in untrusted_rel:
-        raise ValueError("Null byte in path")
+    if "\x00" in untrusted_rel or not untrusted_rel:
+        raise ValueError("Invalid or empty path")
     base = base_dir.resolve(strict=True)
     candidate = (base / untrusted_rel).resolve()
-    if not candidate.is_relative_to(base):
+    if not candidate.is_relative_to(base) or candidate == base:
         raise PermissionError("Path escapes allowed base directory")
     return candidate
 ```

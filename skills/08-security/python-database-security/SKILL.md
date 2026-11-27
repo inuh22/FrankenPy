@@ -114,23 +114,27 @@ ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY orders_tenant_isolation ON orders
-    USING (tenant_id = current_setting('app.current_tenant_id', true)::uuid)
-    WITH CHECK (tenant_id = current_setting('app.current_tenant_id', true)::uuid);
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 ```
 
 Bind the tenant inside every request transaction with `SET LOCAL` (never
 session-wide `SET`, which leaks across pooled connections!):
 
 ```python
+from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 
-def set_transaction_tenant(session: Session, tenant_id: str) -> None:
-    """Scope tenant context strictly to the current transaction (pool-safe)."""
+def set_transaction_tenant(session: Session, tenant_id: str | UUID) -> None:
+    """Scope tenant context strictly to the active transaction (pool-safe)."""
+    if not session.in_transaction():
+        raise RuntimeError("set_transaction_tenant requires an active non-autocommit transaction")
+    normalized_tid = str(UUID(str(tenant_id)))
     session.execute(
         text("SELECT set_config('app.current_tenant_id', :tid, true)"),
-        {"tid": tenant_id},
+        {"tid": normalized_tid},
     )
 ```
 

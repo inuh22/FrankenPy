@@ -16,13 +16,42 @@ import httpx
 ALLOWED_PORTS = frozenset({443})
 MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB
 CHUNK_SIZE = 64 * 1024
+_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
+_NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
+_IPV4_TRANSLATED = ipaddress.IPv6Network("::ffff:0:0:0/96")
+_IPV4_COMPAT = ipaddress.IPv6Network("::/96")
+
+
+def _is_public_unicast_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        ip.is_global
+        and not ip.is_multicast
+        and not ip.is_private
+        and not ip.is_loopback
+        and not ip.is_link_local
+        and not ip.is_reserved
+        and not ip.is_unspecified
+    )
+
 
 def _assert_global_ip(raw_ip: str) -> str:
     ip = ipaddress.ip_address(raw_ip)
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    if not ip.is_global:
-        raise ValueError(f"Blocked non-global IP address: {ip}")
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour is not None and not _is_public_unicast_ip(ip.sixtofour):
+            raise ValueError(f"Blocked non-public 6to4 IP address: {ip}")
+        elif ip.teredo is not None and not all(_is_public_unicast_ip(addr) for addr in ip.teredo):
+            raise ValueError(f"Blocked non-public Teredo IP address: {ip}")
+        elif (
+            ip in _NAT64_WELL_KNOWN
+            or ip in _NAT64_LOCAL
+            or ip in _IPV4_TRANSLATED
+            or ip in _IPV4_COMPAT
+        ):
+            raise ValueError(f"Blocked NAT64 or translated IPv6 address: {ip}")
+    if not _is_public_unicast_ip(ip):
+        raise ValueError(f"Blocked non-global public IP address: {ip}")
     return str(ip)
 
 def validate_outbound_url(url: str, allowed_hosts: frozenset[str] | None = None) -> tuple[str, list[str]]:
@@ -96,9 +125,9 @@ from urllib.parse import urlparse
 def sanitize_redirect_path(target: str | None, fallback: str = "/") -> str:
     if not target:
         return fallback
-    candidate = target.strip()
-    if any(ord(ch) < 32 for ch in candidate) or "\\" in candidate:
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in target) or "\\" in target:
         return fallback
+    candidate = target.strip()
     if not candidate.startswith("/") or candidate.startswith("//"):
         return fallback
     parsed = urlparse(candidate)

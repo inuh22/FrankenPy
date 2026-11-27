@@ -28,6 +28,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import tarfile
 import zipfile
@@ -62,6 +63,13 @@ SOURCE_SKIP_DIRS = {
     ".pytest_cache",
     "tests",
     "test",
+    "testing",
+    "docs",
+    "doc",
+    "examples",
+    "example",
+    "benchmarks",
+    "scripts",
     "site-packages",
 }
 
@@ -107,7 +115,7 @@ def check_wheel(path: Path, expected: list[str]) -> None:
                 err(label, f"corrupt zip member {bad!r}")
                 return
             names = zf.namelist()
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, OSError) as exc:
         err(label, f"not a valid zip/wheel: {exc}")
         return
 
@@ -149,10 +157,11 @@ def check_sdist(path: Path) -> None:
     except (tarfile.TarError, OSError) as exc:
         err(label, f"not a valid .tar.gz sdist: {exc}")
         return
-    has_pyproject = any(n.split("/")[1:] == ["pyproject.toml"] for n in names if "/" in n)
+    norm_names = [re.sub(r"^(?:\./)+", "", n) for n in names]
+    has_pyproject = any(n.split("/")[1:] == ["pyproject.toml"] for n in norm_names if "/" in n)
     if not has_pyproject:
         err(label, "sdist has no <root>/pyproject.toml — cannot be built by PEP 517 frontends")
-    if not any(n.endswith(".py") for n in names):
+    if not any(n.endswith(".py") for n in norm_names):
         err(label, "sdist contains no .py files — source is missing from the artifact")
 
 
@@ -194,8 +203,8 @@ def main() -> int:
         print(f"ERROR: project root not found: {root}", file=sys.stderr)
         return 2
 
-    wheels = sorted(dist.glob("*.whl"))
-    sdists = sorted(dist.glob("*.tar.gz"))
+    wheels = sorted(p for p in dist.glob("*.whl") if p.is_file())
+    sdists = sorted(p for p in dist.glob("*.tar.gz") if p.is_file())
     if not wheels:
         err(str(dist), "no *.whl found — run `uv build` first")
     if not sdists and not args.no_sdist:

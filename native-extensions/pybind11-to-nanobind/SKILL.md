@@ -102,10 +102,10 @@ nanobind_add_module(_C ${SOURCES})          # target name must match NB_MODULE(_
 install(TARGETS _C LIBRARY DESTINATION mypkg)
 ```
 
-Add `"nanobind>=3"` to `build-system.requires` (nanobind 3 requires Python
-3.10+ and is what enables the single-abi3-wheel *split mode* below; drop to
-`>=2` only if you must support Python 3.8/3.9 without abi3). Real CMake + `pyproject.toml`
-from a torch extension: `reference/example.md`.
+Add `"nanobind>=3"` to `build-system.requires` if you want nanobind 3's **split
+mode** (`BACKEND_MODULE`, Python 3.10+); `"nanobind>=2.2.0"` already supports
+linked-mode `STABLE_ABI` on Python ≥ 3.12 (and supports Python 3.8/3.9 without
+abi3). Real CMake + `pyproject.toml` from a torch extension: `reference/example.md`.
 
 ## 3. Headers and namespace
 
@@ -185,12 +185,13 @@ If step 1 found `py::array` or `.def_buffer()`, rewrite them with
 `nb::ndarray<>` (zero-copy CPU/GPU exchange via DLPack). The API is not
 compatible with pybind11's — treat this as a rewrite, not a rename.
 
-## 11. Optional: one abi3 wheel
+## 11. Optional: one abi3 wheel (linked mode vs. nanobind 3 split mode)
 
-nanobind's stable-ABI mode gives a single wheel for Python ≥3.12:
+Traditional linked mode (`nanobind>=2.2.0`, `NB_STATIC` or `NB_SHARED`) supports
+Python's stable ABI (`STABLE_ABI`) for Python ≥ 3.12:
 
 ```cmake
-nanobind_add_module(_C STABLE_ABI NB_STATIC ${SOURCES})   # → .abi3.so on ≥3.12
+nanobind_add_module(_C STABLE_ABI NB_STATIC ${SOURCES})   # → .abi3.so on ≥3.12 (linked mode)
 ```
 
 ```toml
@@ -198,14 +199,24 @@ nanobind_add_module(_C STABLE_ABI NB_STATIC ${SOURCES})   # → .abi3.so on ≥3
 wheel.py-api = "cp312"      # emit cp312-abi3; per-version wheels below 3.12
 ```
 
+In **nanobind ≥ 3**, **split mode** decouples the extension from the nanobind
+runtime via `BACKEND_MODULE <name>` (requiring the runtime `nanobind-backend`
+wheel) — **do not combine `BACKEND_MODULE` with `NB_STATIC` or `NB_SHARED`**, as
+they are mutually exclusive:
+
+```cmake
+# nanobind >= 3 split mode (mutually exclusive with NB_STATIC / NB_SHARED):
+nanobind_add_module(_C BACKEND_MODULE nanobind_backend ${SOURCES})
+```
+
 Disable abi3 on free-threaded builds **before CPython 3.15** (pip refuses abi3
 there). Introduced in Python 3.15, [PEP 803](https://peps.python.org/pep-0803/)
 **abi3t** has a set of compatible interpreters that is a *superset* of abi3's — a
 `.abi3t.so` loads on **both** GIL-enabled and free-threaded 3.15+ — so nanobind's
-split mode plus the combined **`abi3.abi3t`** tag ships one wheel for regular *and*
-free-threaded Python ≥3.15. Gate CI with `abi3audit`. This is the same abi3 path
-as `port-to-scikit-build-core` step 9 and `port-to-torch-stable-abi` step 17 — the
-three skills meet here.
+stable-ABI / split-mode support plus the combined **`abi3.abi3t`** tag ships one
+wheel for regular *and* free-threaded Python ≥ 3.15. Gate CI with `abi3audit`.
+This is the same abi3 path as `port-to-scikit-build-core` step 9 and
+`port-to-torch-stable-abi` step 17 — the three skills meet here.
 
 ## 12. Verify
 
@@ -223,4 +234,4 @@ only the deliberate gradual-port bridge), and — if targeted — one abi3 wheel
 loads across Python versions.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/pybind11-to-nanobind/SKILL.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative paths for `native-extensions/` layout (`../../GUARDRAILS.md` and FrankenPy skill links) and appended this provenance footer. See [../LICENSE](../LICENSE), [../../LICENSES/Apache-2.0.txt](../../LICENSES/Apache-2.0.txt), [../../NOTICE](../../NOTICE), and [../../SOURCES.md](../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/pybind11-to-nanobind/SKILL.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative paths for `native-extensions/` layout (`../../GUARDRAILS.md` and FrankenPy skill links), distinguished linked-mode `STABLE_ABI NB_STATIC` (`nanobind>=2.2.0`) from nanobind 3 split mode (`BACKEND_MODULE`, mutually exclusive with `NB_STATIC`/`NB_SHARED`), and appended this provenance footer. See [../LICENSE](../LICENSE), [../../LICENSES/Apache-2.0.txt](../../LICENSES/Apache-2.0.txt), [../../NOTICE](../../NOTICE), and [../../SOURCES.md](../../SOURCES.md)._

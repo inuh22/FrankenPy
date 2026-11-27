@@ -25,9 +25,19 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+SSRF_SKILL = (
+    REPO_ROOT / "skills/08-security/python-api-security/SKILL.md"
+)
 SSRF_REF = (
     REPO_ROOT
     / "skills/08-security/python-api-security/references/ssrf-redirects-and-headers.md"
+)
+LOGGING_SKILL = (
+    REPO_ROOT / "skills/08-security/python-security-logging-and-errors/SKILL.md"
+)
+LOGGING_REF = (
+    REPO_ROOT
+    / "skills/08-security/python-security-logging-and-errors/references/audit-events-and-redaction.md"
 )
 SECURE_CODING_SKILL = (
     REPO_ROOT / "skills/08-security/python-secure-coding/SKILL.md"
@@ -177,10 +187,14 @@ class TestF04SSRFSafeFetchJson(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        code = _extract_code_block(SSRF_REF, "def safe_fetch_json(")
-        cls.ns = _load_namespace(code, extra_modules={"httpx": _build_fake_httpx()})
+        cls.skill_code = _extract_code_block(SSRF_SKILL, "def safe_fetch_json(")
+        cls.ref_code = _extract_code_block(SSRF_REF, "def safe_fetch_json(")
+        cls.ns = _load_namespace(cls.ref_code, extra_modules={"httpx": _build_fake_httpx()})
         cls.safe_fetch_json = staticmethod(cls.ns["safe_fetch_json"])  # type: ignore[arg-type]
         cls.validate_outbound_url = staticmethod(cls.ns["validate_outbound_url"])  # type: ignore[arg-type]
+
+    def test_skill_and_reference_ssrf_implementations_match(self) -> None:
+        self.assertEqual(self.skill_code.strip(), self.ref_code.strip())
 
     def test_valid_json_with_content_length(self) -> None:
         payload = json.dumps({"ok": True, "items": [1, 2, 3]}).encode("utf-8")
@@ -312,13 +326,28 @@ class TestF04SSRFSafeFetchJson(unittest.TestCase):
             with self.assertRaises(ValueError, msg=f"Should reject {bad_url}"):
                 self.validate_outbound_url(bad_url, allowed_hosts=allowed)
 
-        for private_ip in ("127.0.0.1", "169.254.169.254", "10.0.0.1", "::ffff:127.0.0.1", "::1"):
+        for private_ip in (
+            "127.0.0.1",
+            "169.254.169.254",
+            "10.0.0.1",
+            "::ffff:127.0.0.1",
+            "::1",
+            "224.0.0.1",
+            "239.255.255.250",
+            "ff02::1",
+            "ff0e::1",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b:1::127.0.0.1",
+            "::ffff:0:127.0.0.1",
+            "2002:7f00:0001::1",
+        ):
             def _bad_dns(host: str, port: int, type: int = 0, ip: str = private_ip):
                 fam = socket.AF_INET6 if ":" in ip else socket.AF_INET
                 return [(fam, socket.SOCK_STREAM, 6, "", (ip, port))]
 
             with mock.patch("socket.getaddrinfo", side_effect=_bad_dns):
-                with self.assertRaisesRegex(ValueError, "non-global", msg=f"Should reject {private_ip}"):
+                with self.assertRaisesRegex(ValueError, "Blocked", msg=f"Should reject {private_ip}"):
                     self.validate_outbound_url("https://api.example.com/v1", allowed_hosts=allowed)
 
 
@@ -750,6 +779,439 @@ class TestF05ArchiveExtraction(unittest.TestCase):
                         with self.assertRaises(PermissionError):
                             safe_extract_zip(archive, sym_dest)
                     self.assertEqual(list(real_dir.iterdir()), [])
+
+
+class TestSecurityRedactorsAndPathContainment(unittest.TestCase):
+    """Verify hardened log redactors and safe_resolve_child parity."""
+
+    def test_redactors_handle_cycles_key_variants_tuples_and_dsns(self) -> None:
+        class _FakeExc(Exception):
+            pass
+
+        obs_skill = REPO_ROOT / "skills/05-debugging-and-errors/python-observability/SKILL.md"
+        obs_text = obs_skill.read_text(encoding="utf-8")
+        self.assertLess(
+            obs_text.index("structlog.processors.format_exc_info"),
+            obs_text.index("redact_sensitive,"),
+            "python-observability/SKILL.md must run redact_sensitive AFTER format_exc_info",
+        )
+
+        fake_structlog = types.ModuleType("structlog")
+        skill_ns = _load_namespace(_extract_code_block(LOGGING_SKILL, "def redact_sensitive_fields("))
+        ref_ns = _load_namespace(_extract_code_block(LOGGING_REF, "def redact_security_processor("))
+        obs_ns = _load_namespace(
+            _extract_code_block(obs_skill, "def redact_sensitive("),
+            extra_modules={"structlog": fake_structlog},
+        )
+        processors = [
+            ("python-security-logging-and-errors/SKILL.md", skill_ns["redact_sensitive_fields"]),
+            ("audit-events-and-redaction.md", ref_ns["redact_security_processor"]),
+            ("python-observability/SKILL.md", obs_ns["redact_sensitive"]),
+        ]
+        for label, proc in processors:
+            with self.subTest(source=label):
+                cyc: dict[str, object] = {}
+                cyc["self"] = cyc
+                payload = {
+                    "x-api-key": "sk-live-secret",
+                    "db_password": "pw",
+                    "db_password_v2": "pw2_infix",
+                    "set-cookie": "sid=abc",
+                    "set_cookie": "sid=xyz",
+                    "redis_dsn": "redis://:redissecret@redis:6379/0",
+                    "err": _FakeExc("Bearer secret_exc_12345678\r\nFAKE_LOG"),
+                    "exception": "Traceback (most recent call last):\nRuntimeError: Bearer secret_tb_12345678\x1b[31m",
+                    "headers": ("ok", {"password": "pw", "dsn": "postgresql://admin:s3cr3t@db:5432/app"}),
+                    "tags": {"Bearer secret_set_12345678"},
+                    "loop": cyc,
+                }
+                scrubbed = proc(None, "info", payload)
+                self.assertEqual(scrubbed["x-api-key"], "[REDACTED]")
+                self.assertEqual(scrubbed["db_password"], "[REDACTED]")
+                self.assertEqual(scrubbed["db_password_v2"], "[REDACTED]")
+                self.assertEqual(scrubbed["set-cookie"], "[REDACTED]")
+                self.assertEqual(scrubbed["set_cookie"], "[REDACTED]")
+                self.assertNotIn("redissecret", scrubbed["redis_dsn"])
+                self.assertNotIn("secret_exc_12345678", str(scrubbed["err"]))
+                self.assertNotIn("\r", str(scrubbed["err"]))
+                self.assertNotIn("\n", str(scrubbed["err"]))
+                self.assertNotIn("secret_tb_12345678", scrubbed["exception"])
+                self.assertNotIn("\x1b", scrubbed["exception"])
+                self.assertIn("\n", scrubbed["exception"])
+                self.assertEqual(scrubbed["headers"][1]["password"], "[REDACTED]")
+                self.assertNotIn("s3cr3t", scrubbed["headers"][1]["dsn"])
+                self.assertTrue(all("secret_set_12345678" not in s for s in scrubbed["tags"]))
+                self.assertEqual(scrubbed["loop"]["self"], "[CYCLE]")
+
+    def test_safe_resolve_child_rejects_base_dir_itself(self) -> None:
+        skill_ns = _load_namespace(_extract_code_block(SECURE_CODING_SKILL, "def resolve_safe_path("))
+        ref_ns = _load_namespace(_extract_code_block(ARCHIVE_REF, "def safe_resolve_child("))
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for label, fn in (("SKILL.md", skill_ns["resolve_safe_path"]), ("file-handling-and-zip-slip.md", ref_ns["safe_resolve_child"])):
+                with self.subTest(source=label):
+                    with self.assertRaises(PermissionError):
+                        fn(base, ".")
+                    with self.assertRaises(ValueError):
+                        fn(base, "")
+                    with self.assertRaises(ValueError):
+                        fn(base, "a\x00b.txt")
+
+
+class TestPhase2SecurityCompanionConsistency(unittest.TestCase):
+    """Regression tests for Phase 2 security & companion-file consistency fixes."""
+
+    def test_rls_companion_matches_nullif_pattern_and_tx_guard(self) -> None:
+        skill_text = (REPO_ROOT / "skills/08-security/python-database-security/SKILL.md").read_text(encoding="utf-8")
+        ref_text = (
+            REPO_ROOT / "skills/08-security/python-database-security/references/postgresql-rls-and-least-privilege.md"
+        ).read_text(encoding="utf-8")
+        for label, txt in (("SKILL.md", skill_text), ("postgresql-rls-and-least-privilege.md", ref_text)):
+            with self.subTest(source=label):
+                self.assertIn("NULLIF(current_setting('app.current_tenant_id', true), '')::uuid", txt)
+                self.assertNotIn("current_setting('app.current_tenant_id', true)::uuid", txt)
+
+        fake_sa = types.ModuleType("sqlalchemy")
+        fake_sa.text = lambda s: s  # type: ignore[attr-defined]
+        fake_orm = types.ModuleType("sqlalchemy.orm")
+        fake_orm.Session = object  # type: ignore[attr-defined]
+        ns = _load_namespace(
+            _extract_code_block(
+                REPO_ROOT / "skills/08-security/python-database-security/SKILL.md",
+                "def set_transaction_tenant(",
+            ),
+            extra_modules={"sqlalchemy": fake_sa, "sqlalchemy.orm": fake_orm},
+        )
+        set_tx = ns["set_transaction_tenant"]
+
+        class _FakeSession:
+            def __init__(self, in_tx: bool) -> None:
+                self._in_tx = in_tx
+                self.calls: list[tuple[object, object]] = []
+
+            def in_transaction(self) -> bool:
+                return self._in_tx
+
+            def execute(self, stmt: object, params: object) -> None:
+                self.calls.append((stmt, params))
+
+        with self.assertRaises(RuntimeError):
+            set_tx(_FakeSession(False), "12345678-1234-5678-1234-567812345678")  # type: ignore[operator]
+        with self.assertRaises(ValueError):
+            set_tx(_FakeSession(True), "not-a-uuid")  # type: ignore[operator]
+        good = _FakeSession(True)
+        set_tx(good, "12345678-1234-5678-1234-567812345678")  # type: ignore[operator]
+        self.assertEqual(len(good.calls), 1)
+
+    def test_redirect_sanitizers_reject_del_control_and_external_hosts(self) -> None:
+        skill_ns = _load_namespace(_extract_code_block(SSRF_SKILL, "def is_safe_relative_redirect("))
+        ref_ns = _load_namespace(_extract_code_block(SSRF_REF, "def sanitize_redirect_path("))
+        is_safe = skill_ns["is_safe_relative_redirect"]
+        sanitize = ref_ns["sanitize_redirect_path"]
+
+        for bad in ("/\x7fevil.com", "/\t/evil.com", "\r\n/ok", "//evil.com", "/\\evil.com", "https://evil.com"):
+            with self.subTest(bad=bad):
+                self.assertFalse(is_safe(bad))  # type: ignore[operator]
+                self.assertEqual(sanitize(bad), "/")  # type: ignore[operator]
+
+        self.assertTrue(is_safe("/dashboard?tab=billing"))  # type: ignore[operator]
+        self.assertEqual(sanitize("/dashboard?tab=billing"), "/dashboard?tab=billing")  # type: ignore[operator]
+
+        dast_ref = (
+            REPO_ROOT / "skills/08-security/python-security-testing-and-review/references/dast-fuzzing-and-poc-triage.md"
+        ).read_text(encoding="utf-8")
+        self.assertIn("ord(ch) == 127", dast_ref)
+
+    def test_cli_developer_json_dumps_no_color_and_click_runner(self) -> None:
+        import os
+
+        cli_skill = REPO_ROOT / "extensions/python-cli-developer/SKILL.md"
+        cli_ref = REPO_ROOT / "extensions/python-cli-developer/references/python-cli-patterns.md"
+        fake_typer = types.ModuleType("typer")
+
+        class _FakeTyper:
+            def __init__(self, **kw: object) -> None:
+                pass
+
+            def command(self):
+                return lambda fn: fn
+
+        fake_typer.Typer = _FakeTyper  # type: ignore[attr-defined]
+        fake_typer.Option = lambda default, *a, **kw: default  # type: ignore[attr-defined]
+        ns = _load_namespace(
+            _extract_code_block(cli_skill, "def color_enabled("),
+            extra_modules={"typer": fake_typer},
+        )
+        with mock.patch.dict(os.environ, {"NO_COLOR": ""}, clear=False), mock.patch("sys.stdout.isatty", return_value=True):
+            self.assertTrue(ns["color_enabled"]())  # type: ignore[operator]
+        with mock.patch.dict(os.environ, {"NO_COLOR": "1"}, clear=False), mock.patch("sys.stdout.isatty", return_value=True):
+            self.assertFalse(ns["color_enabled"]())  # type: ignore[operator]
+
+        buf = io.StringIO()
+        injection = 'prod", "admin": true, "x": "'
+        with mock.patch("sys.stdout", buf):
+            ns["check"](injection, ns["OutputFormat"].JSON)  # type: ignore[operator,attr-defined]
+        parsed = json.loads(buf.getvalue())
+        self.assertEqual(parsed, {"target": injection, "ok": True})
+        self.assertNotIn("admin", parsed)
+
+        ref_text = cli_ref.read_text(encoding="utf-8")
+        self.assertNotIn("CliRunner(mix_stderr", ref_text)
+        self.assertIn("runner = CliRunner()", ref_text)
+        self.assertIn("json.loads(result.stdout)", ref_text)
+
+    def test_subprocess_git_commit_allows_hyphenated_branch_and_blocks_injection(self) -> None:
+        import subprocess
+
+        subproc_ref = REPO_ROOT / "skills/08-security/python-secure-coding/references/subprocess-and-injection.md"
+        ns = _load_namespace(_extract_code_block(subproc_ref, "def show_git_commit("))
+        show_git_commit = ns["show_git_commit"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "init", "-q", "-b", "release-1", str(repo)], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+            (repo / "hello.txt").write_text("hi\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "add", "hello.txt"], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "init"], check=True)
+
+            out = show_git_commit(repo, "release-1")  # type: ignore[operator]
+            self.assertIn("hello.txt", out)
+
+            for bad_ref in ("--output=evil", "-n1", "HEAD..main", "HEAD@{0}"):
+                with self.subTest(bad_ref=bad_ref):
+                    with self.assertRaises(ValueError):
+                        show_git_commit(repo, bad_ref)  # type: ignore[operator]
+
+    def test_auth_argon2_limits_verification_error_and_api_key_non_ascii(self) -> None:
+        auth_skill = REPO_ROOT / "skills/08-security/python-auth-and-access-control/SKILL.md"
+        auth_ref = REPO_ROOT / "skills/08-security/python-auth-and-access-control/references/sessions-rbac-and-revalidation.md"
+
+        fake_argon2 = types.ModuleType("argon2")
+        fake_exc = types.ModuleType("argon2.exceptions")
+
+        class _VerificationError(Exception):
+            pass
+
+        class _InvalidHashError(_VerificationError):
+            pass
+
+        class _FakeHasher:
+            def hash(self, pw: str) -> str:
+                return f"$argon2id$v=19$hash:{pw}"
+
+            def verify(self, stored: str, cand: str) -> bool:
+                if not stored.startswith("$argon2id$"):
+                    raise _InvalidHashError("corrupt")
+                if stored == f"$argon2id$v=19$hash:{cand}":
+                    return True
+                raise _VerificationError("mismatch")
+
+            def check_needs_rehash(self, stored: str) -> bool:
+                return "old" in stored
+
+        fake_argon2.PasswordHasher = _FakeHasher  # type: ignore[attr-defined]
+        fake_exc.VerificationError = _VerificationError  # type: ignore[attr-defined]
+        ns = _load_namespace(
+            _extract_code_block(auth_skill, "def verify_password("),
+            extra_modules={"argon2": fake_argon2, "argon2.exceptions": fake_exc},
+        )
+        with self.assertRaises(ValueError):
+            ns["hash_password"]("a" * 2048)  # type: ignore[operator]
+        h = ns["hash_password"]("correct horse battery staple")  # type: ignore[operator]
+        self.assertTrue(ns["verify_password"](h, "correct horse battery staple"))  # type: ignore[operator]
+        self.assertFalse(ns["verify_password"]("corrupt-hash", "correct horse battery staple"))  # type: ignore[operator]
+        self.assertFalse(ns["verify_password"](h, "x" * 2048))  # type: ignore[operator]
+        self.assertTrue(ns["needs_rehash"]("$argon2id$old"))  # type: ignore[operator]
+
+        ref_ns = _load_namespace(_extract_code_block(auth_ref, "def verify_api_key("))
+        self.assertFalse(ref_ns["verify_api_key"]("secret-key", "café-non-ascii"))  # type: ignore[operator]
+
+    def test_background_jobs_companion_lease_claim_and_celery_config(self) -> None:
+        bg_skill = (REPO_ROOT / "skills/03-async/python-background-jobs/SKILL.md").read_text(encoding="utf-8")
+        bg_ref = (
+            REPO_ROOT / "skills/03-async/python-background-jobs/references/celery-dramatiq-arq.md"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("WHERE id=:id AND status='queued'", bg_ref)
+        self.assertIn("lease_until <", bg_ref)
+        self.assertIn("broker_transport_options", bg_skill)
+        self.assertIn("broker_transport_options", bg_ref)
+        self.assertIn('event_serializer="json"', bg_ref)
+
+    def test_fail_closed_rfc9457_uses_route_template_and_incident_urn(self) -> None:
+        rfc_ref = (
+            REPO_ROOT / "skills/08-security/python-security-logging-and-errors/references/fail-closed-rfc9457.md"
+        ).read_text(encoding="utf-8")
+        self.assertNotIn("path=request.url.path", rfc_ref)
+        self.assertNotIn('urn:uuid:{correlation_id}', rfc_ref)
+        self.assertIn('urn:incident:{correlation_id}', rfc_ref)
+        self.assertIn("ServerErrorMiddleware", rfc_ref)
+
+    def test_django_auth_companion_fail_closed_with_owner_check_and_pyjwt_crypto(self) -> None:
+        dj_ref = (REPO_ROOT / "extensions/django-expert/references/authentication.md").read_text(encoding="utf-8")
+        self.assertIn("PyJWT[crypto]", dj_ref)
+
+        fake_rf = types.ModuleType("rest_framework")
+
+        class _BasePerm:
+            pass
+
+        class _Perms:
+            BasePermission = _BasePerm
+            SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+            IsAdminUser = type("IsAdminUser", (), {})
+            IsAuthenticated = type("IsAuthenticated", (), {})
+            AllowAny = type("AllowAny", (), {})
+
+        class _ViewSets:
+            ModelViewSet = object
+
+        fake_rf.permissions = _Perms  # type: ignore[attr-defined]
+        fake_rf.viewsets = _ViewSets  # type: ignore[attr-defined]
+        ns = _load_namespace(
+            _extract_code_block(
+                REPO_ROOT / "extensions/django-expert/references/authentication.md",
+                "class ProductViewSet(",
+            ),
+            extra_modules={"rest_framework": fake_rf},
+        )
+        vs = ns["ProductViewSet"]()  # type: ignore[operator]
+        vs.action = "export_admin_report"
+        perm_types = [type(p).__name__ for p in vs.get_permissions()]
+        self.assertEqual(perm_types, ["IsAuthenticated", "IsOwnerOrReadOnly"])
+        vs.action = "list"
+        self.assertEqual([type(p).__name__ for p in vs.get_permissions()], ["AllowAny"])
+        vs.action = "destroy"
+        self.assertEqual([type(p).__name__ for p in vs.get_permissions()], ["IsAdminUser"])
+
+
+class TestP0RegressionGuards(unittest.TestCase):
+    """Regression guards for P0 remediation issues (REG-01 through REG-04)."""
+
+    def test_observability_middleware_reads_route_after_call_next_and_sanitizes_request_id(self) -> None:
+        import asyncio
+
+        obs_ref = REPO_ROOT / "skills/05-debugging-and-errors/python-observability/references/structlog-metrics-otel.md"
+        code = _extract_code_block(obs_ref, "async def bind_request_context(")
+        bound_calls: list[dict[str, object]] = []
+        logged: list[tuple[str, dict[str, object]]] = []
+        clear_count = 0
+
+        class _FakeContextVars:
+            @staticmethod
+            def clear_contextvars() -> None:
+                nonlocal clear_count
+                clear_count += 1
+
+            @staticmethod
+            def bind_contextvars(**kw: object) -> None:
+                bound_calls.append(dict(kw))
+
+        class _FakeLogger:
+            def info(self, event: str, **kw: object) -> None:
+                logged.append((event, dict(kw)))
+
+        fake_structlog = types.ModuleType("structlog")
+        fake_structlog.contextvars = _FakeContextVars  # type: ignore[attr-defined]
+        fake_structlog.get_logger = lambda *a, **kw: _FakeLogger()  # type: ignore[attr-defined]
+        ns = _load_namespace(code, extra_modules={"structlog": fake_structlog})
+        bind_request_context = ns["bind_request_context"]
+
+        # 1. Route populated inside call_next must be captured (not "unmatched"), and CRLF X-Request-ID rejected.
+        req = types.SimpleNamespace(
+            headers={"X-Request-ID": "bad\r\nSet-Cookie: evil\x1b[31m"},
+            method="GET",
+            scope={},
+        )
+        resp = types.SimpleNamespace(headers={}, status_code=200)
+
+        async def _call_next(r: object) -> object:
+            r.scope["route"] = types.SimpleNamespace(path="/api/v1/orders/{order_id}")  # type: ignore[attr-defined]
+            return resp
+
+        returned = asyncio.run(bind_request_context(req, _call_next))  # type: ignore[operator]
+        self.assertIs(returned, resp)
+        self.assertNotIn("\r", resp.headers["X-Request-ID"])
+        self.assertNotIn("\n", resp.headers["X-Request-ID"])
+        self.assertRegex(resp.headers["X-Request-ID"], r"^[A-Za-z0-9._-]{1,64}$")
+        self.assertTrue(
+            any(c.get("route") == "/api/v1/orders/{order_id}" for c in bound_calls),
+            f"Expected matched route after call_next, got bound_calls={bound_calls}",
+        )
+        self.assertFalse(any(c.get("route") == "unmatched" for c in bound_calls))
+        self.assertEqual(clear_count, 2)
+
+        # 2. clear_contextvars() still runs in finally when call_next raises.
+        clear_count = 0
+        req_err = types.SimpleNamespace(headers={"X-Request-ID": "ok-id_1"}, method="POST", scope={})
+
+        async def _boom(r: object) -> object:
+            raise RuntimeError("boom")
+
+        with self.assertRaises(RuntimeError):
+            asyncio.run(bind_request_context(req_err, _boom))  # type: ignore[operator]
+        self.assertEqual(clear_count, 2)
+
+    def test_temporal_testing_snippet_imports_activity_and_companion_documents_defn(self) -> None:
+        skill_path = REPO_ROOT / "extensions/temporal-python-testing/SKILL.md"
+        ref_path = REPO_ROOT / "extensions/temporal-python-testing/references/temporal-testing-patterns.md"
+        code = _extract_code_block(skill_path, "async def fake_charge_activity(")
+
+        registered: list[str | None] = []
+        fake_pytest = types.ModuleType("pytest")
+        fake_pytest.fixture = lambda fn: fn  # type: ignore[attr-defined]
+        fake_temporalio = types.ModuleType("temporalio")
+        fake_activity = types.ModuleType("temporalio.activity")
+
+        def _fake_defn(*, name: str | None = None):
+            registered.append(name)
+            return lambda fn: fn
+
+        fake_activity.defn = _fake_defn  # type: ignore[attr-defined]
+        fake_temporalio.activity = fake_activity  # type: ignore[attr-defined]
+        fake_testing = types.ModuleType("temporalio.testing")
+        fake_testing.ActivityEnvironment = object  # type: ignore[attr-defined]
+        fake_testing.WorkflowEnvironment = object  # type: ignore[attr-defined]
+        fake_worker = types.ModuleType("temporalio.worker")
+        fake_worker.Worker = object  # type: ignore[attr-defined]
+
+        ns = _load_namespace(
+            code,
+            extra_modules={
+                "pytest": fake_pytest,
+                "temporalio": fake_temporalio,
+                "temporalio.activity": fake_activity,
+                "temporalio.testing": fake_testing,
+                "temporalio.worker": fake_worker,
+            },
+        )
+        self.assertIn("fake_charge_activity", ns)
+        self.assertEqual(registered, ["charge_card"])
+        self.assertIn("@activity.defn(name=", ref_path.read_text(encoding="utf-8"))
+
+    def test_nanobind_gradual_porting_throws_error_already_set(self) -> None:
+        api_map = (REPO_ROOT / "native-extensions/pybind11-to-nanobind/reference/api-map.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("if (!nb::register_module(m.ptr())) throw py::error_already_set();", api_map)
+        self.assertNotIn("if (!nb::register_module(m.ptr())) return;", api_map)
+
+    def test_secrets_config_avoids_forbid_with_shared_run_secrets_and_stays_in_sync(self) -> None:
+        skill_code = _extract_code_block(
+            REPO_ROOT / "skills/08-security/python-secrets-and-config-security/SKILL.md",
+            "class AppSettings(",
+        )
+        ref_code = _extract_code_block(
+            REPO_ROOT / "skills/08-security/python-secrets-and-config-security/references/pydantic-settings-and-secretstr.md",
+            "class AppSettings(",
+        )
+        for label, code in (("SKILL.md", skill_code), ("pydantic-settings-and-secretstr.md", ref_code)):
+            with self.subTest(source=label):
+                self.assertIn("env_file=None", code)
+                self.assertIn("frozen=True", code)
+                self.assertNotIn('secrets_dir="/run/secrets"', code)
+                self.assertNotIn("type: ignore[call-arg]", code)
 
 
 if __name__ == "__main__":

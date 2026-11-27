@@ -6,9 +6,9 @@
 """Read-only audit of a repo's agent-guardrail setup (Claude Code hooks,
 settings scopes, rules files). Never modifies anything.
 
-Usage: python3 check_guardrails.py [--root PATH]
+Usage: python3 check_guardrails.py [--root PATH] [--strict]
 
-Exit codes: 0 = no errors (warnings allowed), 1 = defects found.
+Exit codes: 0 = no errors (warnings allowed unless --strict), 1 = defects found, 2 = invalid root.
 Output: one `OK|WARN|ERROR <area>: <detail>` line per finding.
 """
 
@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -103,6 +104,25 @@ def report(level: str, area: str, msg: str) -> None:
     print(f"{level:5s} {area}: {msg}")
 
 
+def _runs_via_interpreter(cmd: str) -> bool:
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        tokens = cmd.strip().split()
+    if not tokens:
+        return False
+    idx = 0
+    first = Path(tokens[idx]).name
+    if first == "env":
+        idx += 1
+        while idx < len(tokens) and (tokens[idx].startswith("-") or "=" in tokens[idx]):
+            idx += 1
+        if idx >= len(tokens):
+            return False
+        first = Path(tokens[idx]).name
+    return bool(re.fullmatch(r"(?:python(?:\d+(?:\.\d+)*)?|bash|sh|node|uv)", first))
+
+
 def check_settings_file(path: Path, root: Path) -> None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -175,16 +195,14 @@ def check_settings_file(path: Path, root: Path) -> None:
                             str(path),
                             f"{hwhere} uses $HOME — may not expand; use $CLAUDE_PROJECT_DIR for project scripts",
                         )
-                    m = re.search(r"\$CLAUDE_PROJECT_DIR[\"']?(/[^\s\"']+)", cmd)
+                    m = re.search(r"\$\{?CLAUDE_PROJECT_DIR\}?[\"']?(/[^\s\"']+)", cmd)
                     if m:
                         script = (root / m.group(1).lstrip("/")).resolve()
                         if not script.is_relative_to(root):
                             report("ERROR", str(path), f"{hwhere} script path {m.group(1)!r} escapes repository root")
                             continue
                         # `python3 "$CLAUDE_PROJECT_DIR/..."` needs no executable bit; a bare path does.
-                        via_interpreter = (
-                            cmd.strip().strip("\"'").split()[0].rsplit("/", 1)[-1] in INTERPRETERS
-                        )
+                        via_interpreter = _runs_via_interpreter(cmd)
                         if not script.is_file():
                             report(
                                 "ERROR",
@@ -212,17 +230,17 @@ def check_hook_script(script: Path, event: str, root: Path) -> None:
         text = script.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return
-    # exit 1 used where a block was clearly intended
-    for lineno, line in enumerate(text.splitlines(), 1):
-        if re.search(r"\b(exit 1|return 1|sys\.exit\(1\))\b", line) and re.search(
-            r"block|deny|fail|refus", text, re.I
-        ):
-            report(
-                "WARN",
-                str(script),
-                f"line {lineno}: exit code 1 does NOT block — only exit 2 does (or decision JSON on stdout); plain text with any other code is logged and the action proceeds",
-            )
-            break
+    # exit 1 used in a blockable event does NOT block (only exit 2 does)
+    if event in BLOCKABLE_EVENTS:
+        for lineno, line in enumerate(text.splitlines(), 1):
+            code_line = line.split("#", 1)[0]
+            if re.search(r"(?:\b(?:exit|return)\s+1\b|\bsys\.exit\(\s*1\s*\))", code_line):
+                report(
+                    "WARN",
+                    str(script),
+                    f"line {lineno}: exit code 1 does NOT block — only exit 2 does (or decision JSON on stdout); plain text with any other code is logged and the action proceeds",
+                )
+                break
     if event == "Stop" and "stop_hook_active" not in text:
         report(
             "ERROR",
@@ -246,10 +264,14 @@ def check_hook_script(script: Path, event: str, root: Path) -> None:
             "uses jq without checking it exists — on machines without jq the hook fails silently "
             "(the shipped hooks are stdlib Python for exactly this reason)",
         )
-    # Only lines where the ruff call is real code (before any quote or comment): a
-    # hint string that *mentions* `ruff check --fix` must not trip this.
-    if event == "PostToolUse" and re.search(
-        r"^[^\"'#]*\bruff (check )?--fix|^[^\"'#]*\bruff format(?! --check)", text, re.M
+    # Detect shell ruff rewrites OR Python subprocess ruff --fix / format calls without --check.
+    if event == "PostToolUse" and (
+        re.search(r"^[^\"'#]*\bruff (check )?--fix|^[^\"'#]*\bruff format(?! --check)", text, re.M)
+        or re.search(
+            r"subprocess\.(?:run|Popen|call|check_call|check_output)\([^)]*['\"]ruff['\"][^)]*(?:['\"]--fix['\"]|['\"]format['\"](?![^)]*['\"]--check['\"]))",
+            text,
+            re.S,
+        )
     ):
         report(
             "WARN",
@@ -265,6 +287,7 @@ def main() -> int:
     warnings = 0
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--root", type=Path, default=Path.cwd())
+    ap.add_argument("--strict", action="store_true", help="treat warnings as errors")
     args = ap.parse_args()
     root = args.root.resolve()
     if not root.is_dir():
@@ -282,13 +305,30 @@ def main() -> int:
         )
     if local.is_file():
         check_settings_file(local, root)
+    if local.is_file() or (root / ".claude").is_dir():
         gi = root / ".gitignore"
-        if not (gi.is_file() and "settings.local.json" in gi.read_text(errors="replace")):
-            report(
-                "ERROR",
-                str(local),
-                "settings.local.json exists but is not gitignored — personal config will be committed",
-            )
+        gi_active = (
+            [
+                ln.strip()
+                for ln in gi.read_text(errors="replace").splitlines()
+                if ln.strip() and not ln.lstrip().startswith("#")
+            ]
+            if gi.is_file()
+            else []
+        )
+        if not any("settings.local.json" in ln for ln in gi_active):
+            if local.is_file():
+                report(
+                    "ERROR",
+                    str(local),
+                    "settings.local.json exists but is not gitignored — personal config will be committed",
+                )
+            else:
+                report(
+                    "WARN",
+                    str(gi),
+                    ".claude/settings.local.json is not in .gitignore — add it before local overrides are created",
+                )
 
     # orphaned hook scripts
     hooks_dir = root / ".claude" / "hooks"
@@ -333,8 +373,9 @@ def main() -> int:
     else:
         report("WARN", str(root), "no AGENTS.md or CLAUDE.md — the agent has no repo rules at all")
 
-    print(f"{'FAIL' if errors else 'OK'}: {errors} error(s), {warnings} warning(s)")
-    return 1 if errors else 0
+    failed = errors > 0 or (args.strict and warnings > 0)
+    print(f"{'FAIL' if failed else 'OK'}: {errors} error(s), {warnings} warning(s)")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

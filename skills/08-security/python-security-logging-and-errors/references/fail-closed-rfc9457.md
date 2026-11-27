@@ -22,11 +22,13 @@ app = FastAPI()
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     correlation_id = getattr(request.state, "request_id", None) or str(uuid.uuid4())
+    route_obj = request.scope.get("route")
+    route_template = getattr(route_obj, "path", "unmatched")
     log.error(
         "unhandled_exception",
         correlation_id=correlation_id,
         method=request.method,
-        path=request.url.path,
+        route=route_template,
         exc_info=exc,
     )
     return JSONResponse(
@@ -37,10 +39,12 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
             "title": "Internal Server Error",
             "status": 500,
             "detail": "An unexpected error occurred. Reference the instance ID when contacting support.",
-            "instance": f"urn:uuid:{correlation_id}",
+            "instance": f"urn:incident:{correlation_id}",
         },
     )
 ```
+
+> **Middleware exception boundary:** In Starlette/FastAPI, `@app.exception_handler(Exception)` attaches to `ExceptionMiddleware` (inside user HTTP middleware). Exceptions raised *inside* outer auth/logging middleware bypass `@app.exception_handler(Exception)` and reach `ServerErrorMiddleware` unless handled fail-closed in the middleware itself or in an outer ASGI error-normalization wrapper. Also prefer `urn:incident:{correlation_id}` over `urn:uuid:...` unless `correlation_id` is strictly validated as an RFC 9562 UUID.
 
 ## Fail-Closed Policy Guard Pattern
 

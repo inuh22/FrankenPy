@@ -1,17 +1,19 @@
 ---
 name: django-expert
 description: >-
-  Optional specialized extension for Django 5.x and Django REST Framework
-  (DRF): indexed models, N+1-free ORM queries (select_related/prefetch_related),
-  hardened serializers and ViewSets with object-level authorization
-  (IsAuthorOrReadOnly), fail-closed constant-time API key auth, SimpleJWT with
-  token_blacklist, validate_password (NIST SP 800-63B-4), and pytest-django /
-  APITestCase testing.
+  Optional specialized extension for Django 5.2 LTS / 6.x and Django REST
+  Framework (DRF): indexed models, N+1-free ORM queries
+  (select_related/prefetch_related), hardened serializers and ViewSets with
+  object-level authorization (IsAuthorOrReadOnly), fail-closed constant-time API
+  key auth, SimpleJWT with token_blacklist, validate_password (NIST SP 800-63B-4),
+  and pytest-django / APITestCase testing.
 ---
 
-# Django 5.x & Django REST Framework Expert (Hardened)
+# Django 5.2 LTS / 6.x & Django REST Framework Expert (Hardened)
 
-Build secure-by-default Django 5.x web applications and DRF APIs. Read
+Build secure-by-default **Django 5.2 LTS** (Python 3.10–3.14; 3.14 added in
+`5.2.8`) and **Django 6.0 / 6.1** (Python 3.12–3.15; 3.15 added in `6.1.3+`,
+with built-in CSP support) web applications and DRF APIs. Read
 [`../../GUARDRAILS.md`](../../GUARDRAILS.md) first.
 
 **Boundaries:** General Python API security (SSRF, CORS, CSP, rate limiting)

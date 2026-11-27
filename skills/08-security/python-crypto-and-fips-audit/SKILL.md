@@ -87,8 +87,8 @@ Always establish which regime governs the target before giving recommendations:
    CPython builds ship bundled HACL\* hashes that can silently bypass OpenSSL
    FIPS enforcement on `hashlib.md5()`).
 2. **Python Source Review (skip test-only negative fixtures unless shipped):**
-   Run `uvx --from 'ruff==<pinned>' ruff check --select S .` (plus
-   `semgrep --config p/crypto` when available) and inspect:
+   Run `uvx --from 'ruff==0.15.6' ruff check --select S .` (pin to your repo's
+   Ruff version; plus `semgrep --config p/crypto` when available) and inspect:
    - `hashlib.(md5|sha1|new)` without `usedforsecurity=False` (note:
      `usedforsecurity=False` marks non-security checksums, though strict
      approved-only OpenSSL configs may still refuse MD5).
@@ -132,4 +132,4 @@ Always establish which regime governs the target before giving recommendations:
 - [`scripts/scan_crypto.py`](scripts/scan_crypto.py) — Read-only cross-format ELF/Mach-O/PE crypto evidence reader (Apache-2.0).
 
 ---
-*SPDX-License-Identifier: Apache-2.0 — Provenance & Attribution: Adapted from `tiran/agent-skills` (`skills/crypto-fips-audit`, Apache-2.0, Copyright Christian Heimes; acknowledging Emilien Macchi / Red Hat `wheel-crypto-scan`, Red Hat / OpenShift `check-payload`, and `Quansight/torch-abi-audit`) with general AppSec context from `minhhh/agent-skills` (`security-audit-principles`, Apache-2.0, Copyright 2026 Mark Proctor). FrankenPy modifications (Apache-2.0 §4(b)): added upfront General AppSec vs. FIPS 140-3 Policy table, aligned guardrails link to FrankenPy `GUARDRAILS.md`, and hardened `scan_crypto.py` (regular-file check, 4-byte magic check, Mach-O `SymbolTable` fix). See [LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../NOTICE), and [SOURCES.md](../../../SOURCES.md).*
+*SPDX-License-Identifier: Apache-2.0 — Provenance & Attribution: Adapted from `tiran/agent-skills` (`skills/crypto-fips-audit`, Apache-2.0, Copyright Christian Heimes; acknowledging Emilien Macchi / Red Hat `wheel-crypto-scan`, Red Hat / OpenShift `check-payload`, and `Quansight/torch-abi-audit`) with general AppSec context from `minhhh/agent-skills` (`security-audit-principles`, Apache-2.0, Copyright 2026 Mark Proctor). FrankenPy modifications (Apache-2.0 §4(b)): added upfront General AppSec vs. FIPS 140-3 Policy table, aligned guardrails link to FrankenPy `GUARDRAILS.md`, pinned concrete `uvx ruff` example, and hardened `scan_crypto.py` (pinned PEP 723 deps, regular-file & 8-byte `0xCAFEBABE` header guard, AWS-LC/Windows/macOS symbols & `-fips` banners, direct 32/64-bit `LC_SYMTAB` + lazy/upward dylib parsing, PE `errors="replace"` & delay-load imports, chunked `_scan_strings`, exit code `2` on missing optional deps). See [LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../NOTICE), and [SOURCES.md](../../../SOURCES.md).*

@@ -113,4 +113,4 @@ pyright, or other checkers):
 - Read-only verifier: [`scripts/check_py_typed.py`](scripts/check_py_typed.py)
 
 ---
-_Provenance: Consolidated from `paldom_python-skills/python-typing` (MIT, Copyright Paldom), `tiran_agent-skills/ship-type-information` (Apache-2.0, Copyright Christian Heimes), `software-engineering-skills/python-type-safety` (MIT), and official Python `typing` / `mypy` / `Pyright` documentation (PEPs 544, 561, 585, 604, 647, 673, 695, 742). See [SOURCES.md](../../../SOURCES.md)._
+_License & Provenance: Distributed under the MIT License ([LICENSES/MIT.txt](../../../LICENSES/MIT.txt)). Consolidated from `paldom_python-skills/python-typing` (MIT, Copyright Paldom), `tiran_agent-skills/ship-type-information` (Apache-2.0, Copyright Christian Heimes; conceptual lineage only), `software-engineering-skills/python-type-safety` (MIT), and official Python `typing` / `mypy` / `Pyright` documentation (PEPs 544, 561, 585, 604, 647, 673, 695, 742). See [SOURCES.md](../../../SOURCES.md)._

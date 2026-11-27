@@ -39,8 +39,12 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) for shared operating rul
    `main()`) so missing config fails fast at boot.
 3. **Never give secrets default values** in production schemas; `debug` must
    always default to `False`.
-4. **Support container secret mounts** via `secrets_dir="/run/secrets"` (only
-   when `/run/secrets` exists) alongside environment variables.
+4. **Support container secret mounts safely:** Point `secrets_dir` at an
+   app-dedicated mount (e.g., `/run/secrets/myapp`, only when that directory
+   exists) so `extra="forbid"` catches secret-name typos without failing on
+   unrelated files. If your runtime mounts a shared `/run/secrets` directory
+   containing other services' secrets or Kubernetes `..data` metadata, set
+   `extra="ignore"` (or filter via a custom `SecretsSettingsSource`).
 
 ```python
 from functools import lru_cache
@@ -48,24 +52,28 @@ from pathlib import Path
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_APP_SECRETS_DIR = Path("/run/secrets/myapp")
+
 
 class AppSettings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_prefix="APP_",
+        env_file=None,  # load .env only in explicit local dev entrypoints, never in prod images
         env_file_encoding="utf-8",
-        secrets_dir="/run/secrets" if Path("/run/secrets").is_dir() else None,
-        extra="ignore",
+        secrets_dir=_APP_SECRETS_DIR if _APP_SECRETS_DIR.is_dir() else None,
+        extra="forbid",  # safe with an app-dedicated secrets_dir; use extra="ignore" for shared /run/secrets
+        frozen=True,
     )
 
-    database_url: SecretStr = Field(alias="DATABASE_URL")
-    jwt_signing_key: SecretStr = Field(alias="JWT_SIGNING_KEY")
-    debug: bool = Field(default=False, alias="DEBUG")
+    database_url: SecretStr
+    jwt_signing_key: SecretStr
+    debug: bool = Field(default=False)
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> AppSettings:
     """Load and validate settings on demand (call in app startup, not import)."""
-    return AppSettings()  # type: ignore[call-arg]
+    return AppSettings()
 ```
 
 ## 2. CI/CD Secrets Hygiene & OIDC Federation

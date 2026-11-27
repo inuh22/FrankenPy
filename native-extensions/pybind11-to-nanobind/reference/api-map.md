@@ -91,10 +91,14 @@ per type, or you get long template errors at the binding call.
 ## Gradual (side-by-side) porting
 
 Both frameworks can live in one extension during migration. Keep
-`PYBIND11_MODULE` as the entry point and call `nb::register_module(m.ptr())`
-(throws on failure) before any other nanobind API use. The frameworks do **not**
+`PYBIND11_MODULE` as the entry point and check
+`if (!nb::register_module(m.ptr())) throw py::error_already_set();`
+(`nb::register_module` returns `bool` and sets a Python error indicator on failure — it
+does **not** throw a C++ exception; throwing `py::error_already_set()` lets
+`PYBIND11_MODULE` abort initialization instead of returning a broken module with
+`PyErr_Occurred()` set) before any other nanobind API use. The frameworks do **not**
 recognize each other's bound types — a type crossing the pybind11/nanobind
 boundary must be migrated in a single step.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/pybind11-to-nanobind/reference/api-map.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/pybind11-to-nanobind/reference/api-map.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): corrected `nb::register_module` return-value handling (`bool` check throwing `py::error_already_set()` inside `PYBIND11_MODULE`) and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

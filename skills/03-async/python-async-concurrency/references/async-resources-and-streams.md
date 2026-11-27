@@ -45,8 +45,8 @@ class AdapterLifecycle:
         await self._stack.__aenter__()
         return self
 
-    async def __aexit__(self, exc_type, exc, tb) -> None:
-        await self._stack.__aexit__(exc_type, exc, tb)
+    async def __aexit__(self, exc_type, exc, tb) -> bool | None:
+        return await self._stack.__aexit__(exc_type, exc, tb)
 ```
 
 ## Backpressured Producer-Consumer Queues

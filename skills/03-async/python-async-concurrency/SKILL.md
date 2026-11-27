@@ -47,12 +47,12 @@ async pytest synchronization in
 - **Keep strong references to detached tasks:** Per the official Python
   `asyncio.create_task` documentation, the event loop holds only weak
   references to tasks; if detached background work is truly needed outside a
-  `TaskGroup`, store tasks in a `set[asyncio.Task[object]]` and attach
+  `TaskGroup`, store tasks in a `set[asyncio.Task[Any]]` and attach
   `task.add_done_callback(tasks.discard)`.
 - **Enforce explicit concurrency bounds:** Cap outbound fan-out with
   `asyncio.Semaphore(limit)` or backpressured `asyncio.Queue(maxsize=N)` so
   traffic spikes cannot exhaust file descriptors, memory, or downstream rate
-  limits (OWASP API4 / A10:2025).
+  limits (OWASP API4:2023 / ASVS V15).
 
 ```python
 import asyncio
@@ -69,11 +69,15 @@ async def check_endpoints(
     async def _probe(client: httpx.AsyncClient, url: str) -> None:
         async with gate:
             async with asyncio.timeout(timeout_s):
+                # Fail-fast inside TaskGroup; catch (httpx.HTTPError, TimeoutError)
+                # per URL instead if partial results are required.
                 resp = await client.get(url)
                 statuses[url] = resp.status_code
 
     async with httpx.AsyncClient(
-        timeout=httpx.Timeout(timeout_s, connect=2.0), follow_redirects=False
+        timeout=httpx.Timeout(timeout_s, connect=2.0),
+        follow_redirects=False,
+        trust_env=False,
     ) as client:
         async with asyncio.TaskGroup() as group:
             for url in urls:
@@ -86,7 +90,9 @@ async def check_endpoints(
 
 - **Structured timeouts (Python 3.11+):** Wrap multi-step awaits in
   `async with asyncio.timeout(seconds):` and catch builtin `TimeoutError`
-  (replacing legacy `asyncio.TimeoutError` and `asyncio.get_event_loop()`).
+  (in 3.11+, `asyncio.TimeoutError` is an alias for `TimeoutError`; always use
+  `asyncio.get_running_loop()` — `asyncio.get_event_loop()` raises `RuntimeError`
+  when no loop is running starting in Python 3.14).
 - **Propagate `CancelledError`:** Since Python 3.8, `asyncio.CancelledError`
   subclasses `BaseException` rather than `Exception`. Never suppress it inside
   a bare `except:` or `except BaseException:` handler; if async cleanup is

@@ -18,7 +18,22 @@ on:
 permissions: {}
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@<commit-sha>  # vX.Y.Z
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@<commit-sha>  # vX.Y.Z
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run pytest
+
   build-sdist:
+    needs: [test]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -71,9 +86,9 @@ jobs:
           path: dist
       - uses: pypa/gh-action-pypi-publish@<commit-sha>  # v1.14.2+
         with:
-          skip-existing: true
+          # Keep default skip-existing: false so accidental re-tags fail loudly instead of silently passing.
           attestations: true
 ```
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Conservatively distributed under the Apache License, Version 2.0 pending any future legal clarification. Direct file-level inspection confirmed zero copied lines from `tiran_agent-skills/skills/secure-python-release-pipeline` (Apache-2.0, Copyright Christian Heimes), but because its split `build-sdist → build-wheels → publish-pypi` workflow structure presents provenance uncertainty relative to `tiran_agent-skills`, this file is distributed under Apache-2.0 alongside MIT concepts from `paldom_python-skills` (`Copyright (c) 2026 Paldom`) and FrankenPy additions. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Conservatively distributed under the Apache License, Version 2.0 pending any future legal clarification. Direct file-level inspection confirmed zero copied lines from `tiran_agent-skills/skills/secure-python-release-pipeline` (Apache-2.0, Copyright Christian Heimes), but because its split `build-sdist → build-wheels → publish-pypi` workflow structure presents provenance uncertainty relative to `tiran_agent-skills`, this file is distributed under Apache-2.0 alongside MIT concepts from `paldom_python-skills` (`Copyright (c) 2026 Paldom`) and FrankenPy additions (FrankenPy modifications (Apache-2.0 §4(b)): added pre-build `test` tag gate matching `SKILL.md` and removed silent `skip-existing: true`). See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._

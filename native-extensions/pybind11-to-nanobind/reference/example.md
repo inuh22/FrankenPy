@@ -61,7 +61,8 @@ install(TARGETS _C LIBRARY DESTINATION kvcached)
 
 ```toml
 [build-system]
-requires = ["scikit-build-core>=0.10", "nanobind>=2.2.0", "torch>=2.10"]
+# Use scikit-build-core>=1.0 if targeting cp315.cp315t abi3t; >=0.10 suffices for cp312 abi3.
+requires = ["scikit-build-core>=1.0", "nanobind>=2.2.0", "torch>=2.10"]
 
 [tool.scikit-build]
 wheel.py-api = "cp312"          # one cp312-abi3 wheel for Python ≥3.12
@@ -75,4 +76,4 @@ the `port-to-scikit-build-core` skill's `reference/examples.md` (Example B) —
 that skill owns the build details; this one owns the binding conversion.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/pybind11-to-nanobind/reference/example.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/pybind11-to-nanobind/reference/example.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): aligned `scikit-build-core>=1.0` constraint with `port-to-scikit-build-core/reference/examples.md` (noting `>=0.10` suffices for `cp312` abi3) and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

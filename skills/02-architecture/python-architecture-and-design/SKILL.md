@@ -39,13 +39,14 @@ deep authorization/API threat modeling in
 ```python
 from dataclasses import dataclass
 from typing import Protocol
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
+# Edge adapter schemas (live in the HTTP/CLI adapter layer, not the core domain):
 class CreateUserInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: EmailStr
-    display_name: str
+    display_name: str = Field(min_length=1, max_length=120)
 
 
 class UserPublicDTO(BaseModel):

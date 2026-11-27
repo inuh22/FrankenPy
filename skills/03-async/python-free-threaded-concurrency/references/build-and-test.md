@@ -18,22 +18,27 @@ follows.
 - **setuptools** — same; the `bdist_wheel` tag follows the interpreter. Ensure the
   `Py_GIL_DISABLED`-guarded `Py_mod_gil` / `PyUnstable_Module_SetGIL` declaration is in
   the C.
-- **maturin (PyO3)** — set `gil_used = false` (declaration) and build with `-i
-  python3.14t`. abi3 and free-threading are independent PyO3 features.
+- **maturin (PyO3)** — build with `-i python3.14t`. On **PyO3 ≥ 0.28**,
+  `#[pymodule]` defaults to `gil_used = false` (explicitly opt out with
+  `#[pymodule(gil_used = true)]` until thread-safety is audited); older PyO3
+  required setting `gil_used = false` explicitly. abi3 and free-threading are
+  independent PyO3 features.
 
 ## CI: cibuildwheel
 
-Free-threaded targets are **opt-in**:
+Current `cibuildwheel` 3.x builds **`cp314t` by default** (and deprecated the
+experimental `cp313t` target and its opt-in flag). On older `cibuildwheel`
+releases (or if you need to select `cp314t` explicitly in a custom matrix):
 
 ```toml
 # pyproject.toml
 [tool.cibuildwheel]
-enable = ["cpython-freethreading"]     # add the cp3Xt builds
+# cibuildwheel 3.x enables cp314t by default; pin `build` explicitly if narrowing:
+# build = ["cp314-*", "cp314t-*"]
+# Older cibuildwheel (<3.x / cp313t) required: enable = ["cpython-freethreading"]
 ```
 
-or `CIBW_ENABLE=cpython-freethreading` in the environment. Without it, cibuildwheel
-skips the `t` interpreters and you silently ship no free-threaded wheel. Build the same
-platforms you already cover; add ARM if you can (see testing).
+Build the same platforms you already cover; add ARM if you can (see testing).
 
 ## Testing for races
 
@@ -73,9 +78,11 @@ the one check that catches a missing/uncompiled declaration in the shipped artif
 ```bash
 FT="$(python -c 'import sysconfig; print(bool(sysconfig.get_config_var("Py_GIL_DISABLED")))')"
 if [[ $FT == "True" ]]; then
-    if [[ $(python -c "import mypkg" 2>&1) == *"The global interpreter lock (GIL) has been enabled"* ]]; then
-        echo "Error: importing mypkg re-enables the GIL on the free-threaded build"; exit 1
-    fi
+    python -c '
+import sys, mypkg
+if sys._is_gil_enabled():
+    raise SystemExit("Error: importing mypkg re-enabled the GIL on the free-threaded build")
+'
 fi
 ```
 
@@ -91,4 +98,4 @@ A printed GIL-re-enable warning means the declaration (step 4) is missing or not
 compiled into the wheel you built.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Source: `tiran_agent-skills/skills/port-to-free-threaded-python/reference/build-and-test.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative link to `../../../../native-extensions/port-to-python-limited-api/reference/build-systems.md` and appended this provenance footer. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Source: `tiran_agent-skills/skills/port-to-free-threaded-python/reference/build-and-test.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative link to `../../../../native-extensions/port-to-python-limited-api/reference/build-systems.md`, updated PyO3 0.28+ `gil_used = false` default and `cibuildwheel` 3.x `cp314t` default behavior, hardened the release gate to check `sys._is_gil_enabled()` directly, and appended this provenance footer. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._

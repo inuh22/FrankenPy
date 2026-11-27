@@ -117,4 +117,4 @@ jobs:
 - Read-only auditor: [`scripts/check_workflows.py`](scripts/check_workflows.py)
 
 ---
-_Provenance: Consolidated from `paldom_python-skills/python-ci` (MIT, Copyright Paldom; updated matrix to 3.11–3.15 and top-level `permissions: {}`) and `tiran_agent-skills/secure-python-release-pipeline` (Apache-2.0, Copyright Christian Heimes). See [SOURCES.md](../../../SOURCES.md)._
+_License & Provenance: Distributed under the MIT License ([LICENSES/MIT.txt](../../../LICENSES/MIT.txt)). Consolidated from `paldom_python-skills/python-ci` (MIT, Copyright Paldom; updated matrix to 3.11–3.15 and top-level `permissions: {}`) and `tiran_agent-skills/secure-python-release-pipeline` (Apache-2.0, Copyright Christian Heimes; conceptual lineage only). See [SOURCES.md](../../../SOURCES.md)._

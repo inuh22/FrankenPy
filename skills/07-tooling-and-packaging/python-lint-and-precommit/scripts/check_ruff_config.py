@@ -46,14 +46,11 @@ FORMATTER_CONFLICTS = (  # https://docs.astral.sh/ruff/formatter/#conflicting-li
     "Q002",
     "Q003",
     "Q004",
-    "W191",
-    "E111",
-    "E114",
-    "E117",
     "D203",
     "D206",
     "D300",
 )  # ISC001 is fine with the formatter; ISC002 conflicts only without ISC001 + allow-multiline=false
+PREVIEW_FORMATTER_CONFLICTS = ("W191", "E111", "E114", "E117")
 LEGACY_TOOLS = ("black", "flake8", "isort", "pyupgrade", "autoflake")
 # Lint settings that belong under [tool.ruff.lint], not top-level [tool.ruff]
 DEPRECATED_TOP_LEVEL = (
@@ -148,9 +145,20 @@ def check_legacy_remnants(root: Path, pyproject: dict) -> None:
                 )
 
 
-def check_ruff_tables(root: Path, ruff: dict) -> None:
-    where = "pyproject.toml"
+def _expand_braces(pattern: str) -> list[str]:
+    """Expand single-level or nested brace globs like '{tests,scripts}/*.py'."""
+    m = re.search(r"\{([^{}]+)\}", pattern)
+    if not m:
+        return [pattern]
+    prefix = pattern[: m.start()]
+    suffix = pattern[m.end() :]
+    expanded: list[str] = []
+    for option in m.group(1).split(","):
+        expanded.extend(_expand_braces(f"{prefix}{option.strip()}{suffix}"))
+    return expanded
 
+
+def check_ruff_tables(root: Path, ruff: dict, where: str = "pyproject.toml") -> None:
     for key in DEPRECATED_TOP_LEVEL:
         if key in ruff:
             warn(
@@ -161,7 +169,16 @@ def check_ruff_tables(root: Path, ruff: dict) -> None:
     lint = ruff.get("lint", {})
     select = [s for s in (lint.get("select") or ruff.get("select") or []) if isinstance(s, str)]
     extend_select = [s for s in (lint.get("extend-select") or []) if isinstance(s, str)]
-    ignore = {s for s in (lint.get("ignore") or ruff.get("ignore") or []) if isinstance(s, str)}
+    ignore = {
+        s
+        for s in (
+            *(lint.get("ignore") or ()),
+            *(lint.get("extend-ignore") or ()),
+            *(ruff.get("ignore") or ()),
+            *(ruff.get("extend-ignore") or ()),
+        )
+        if isinstance(s, str)
+    }
     effective_select = select + extend_select
 
     if not effective_select:
@@ -183,33 +200,50 @@ def check_ruff_tables(root: Path, ruff: dict) -> None:
                 where,
                 'E501 enabled while using ruff format — the formatter owns line length; add "E501" to [tool.ruff.lint] ignore',
             )
+        preview_enabled = bool(ruff.get("preview") or lint.get("preview"))
         for code in FORMATTER_CONFLICTS:
             if code not in ignore and selected(code, effective_select):
                 warn(
                     where,
                     f"{code} conflicts with ruff format — remove its prefix from select or add it to ignore (docs.astral.sh/ruff/formatter/#conflicting-lint-rules)",
                 )
+        for code in PREVIEW_FORMATTER_CONFLICTS:
+            if code not in ignore and (
+                (preview_enabled and selected(code, effective_select))
+                or code in effective_select
+            ):
+                warn(
+                    where,
+                    f"{code} (preview rule) conflicts with ruff format — remove it or add it to ignore (docs.astral.sh/ruff/formatter/#conflicting-lint-rules)",
+                )
 
-    pfi = lint.get("per-file-ignores") or ruff.get("per-file-ignores") or {}
-    for pattern in pfi:
-        try:
-            matched = any(root.glob(pattern)) or any(root.glob(f"**/{pattern}"))
-        except (ValueError, NotImplementedError):
+    for key_name in ("per-file-ignores", "extend-per-file-ignores"):
+        pfi = lint.get(key_name) or ruff.get(key_name) or {}
+        if not isinstance(pfi, dict):
             continue
-        if not matched:
-            warn(
-                where,
-                f"per-file-ignores pattern {pattern!r} matches no files — typo? the ignore silently never applies",
-            )
+        for pattern in pfi:
+            expanded = _expand_braces(pattern)
+            try:
+                matched = any(
+                    any(root.glob(p)) or any(root.glob(f"**/{p}"))
+                    for p in expanded
+                )
+            except (ValueError, NotImplementedError):
+                continue
+            if not matched:
+                warn(
+                    where,
+                    f"{key_name} pattern {pattern!r} matches no files — typo? the ignore silently never applies",
+                )
 
 
-def check_target_version(pyproject: dict) -> None:
-    ruff = pyproject.get("tool", {}).get("ruff", {})
+def check_target_version(pyproject: dict, ruff: dict | None = None, where: str = "pyproject.toml") -> None:
+    ruff_tbl = ruff if ruff is not None else pyproject.get("tool", {}).get("ruff", {})
     requires = pyproject.get("project", {}).get("requires-python")
-    if not ruff.get("target-version") and not requires:
+    if not ruff_tbl.get("target-version") and not requires:
         warn(
-            "pyproject.toml",
-            "neither [tool.ruff] target-version nor project.requires-python is set — Ruff assumes py310 and UP autofixes may emit syntax your oldest runtime cannot parse",
+            where,
+            "neither target-version nor project.requires-python is set — Ruff falls back to its default target-version (py311 in Ruff 0.16+) and UP autofixes may emit syntax your oldest runtime cannot parse",
         )
 
 
@@ -227,25 +261,27 @@ def main() -> int:
         print(f"ERROR usage: --root {root} is not a directory", file=sys.stderr)
         return 2
     pyproject_path = root / "pyproject.toml"
-    if not pyproject_path.is_file():
+    ruff_toml = [n for n in ("ruff.toml", ".ruff.toml") if (root / n).is_file()]
+    pyproject: dict = {}
+    if pyproject_path.is_file():
+        try:
+            pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            print(f"ERROR pyproject.toml: cannot parse: {exc}", file=sys.stderr)
+            return 2
+    elif not ruff_toml:
         print(
-            f"ERROR {pyproject_path}: not found — run from (or --root to) the package repo",
+            f"ERROR {pyproject_path}: not found (and no ruff.toml/.ruff.toml) — run from (or --root to) the package repo",
             file=sys.stderr,
         )
         return 2
-    try:
-        pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as exc:
-        print(f"ERROR pyproject.toml: cannot parse: {exc}", file=sys.stderr)
-        return 2
 
     ruff_cfg = pyproject.get("tool", {}).get("ruff")
-    ruff_toml = [n for n in ("ruff.toml", ".ruff.toml") if (root / n).is_file()]
 
     if ruff_cfg is None and not ruff_toml:
         err(
             "pyproject.toml",
-            "no [tool.ruff] section (and no ruff.toml) — Ruff is not configured; see SKILL.md step 3",
+            "no [tool.ruff] section (and no ruff.toml) — Ruff is not configured; see python-lint-and-precommit SKILL.md",
         )
     if ruff_cfg is not None and ruff_toml:
         warn(
@@ -253,14 +289,18 @@ def main() -> int:
             f"both [tool.ruff] and {ruff_toml[0]} exist — keep exactly one config source to avoid drift",
         )
     if ruff_toml and ruff_cfg is None:
-        warn(
-            ruff_toml[0],
-            "config lives in ruff.toml — fine, but this checker only inspects pyproject.toml tables; legacy-remnant checks still apply",
-        )
+        rt_name = ruff_toml[0]
+        try:
+            rt_cfg = tomllib.loads((root / rt_name).read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            err(rt_name, f"cannot parse: {exc}")
+        else:
+            check_ruff_tables(root, rt_cfg, where=rt_name)
+            check_target_version(pyproject, ruff=rt_cfg, where=rt_name)
 
     if ruff_cfg is not None:
-        check_ruff_tables(root, ruff_cfg)
-        check_target_version(pyproject)
+        check_ruff_tables(root, ruff_cfg, where="pyproject.toml")
+        check_target_version(pyproject, ruff=ruff_cfg, where="pyproject.toml")
     if ruff_cfg is not None or ruff_toml:
         check_legacy_remnants(root, pyproject)
 

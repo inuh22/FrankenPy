@@ -10,12 +10,16 @@ from pathlib import Path
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_APP_SECRETS_DIR = Path("/run/secrets/myapp")
+
+
 class AppSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="APP_",
         env_file=None,  # load .env only in explicit local dev entrypoint, never baked into prod images
-        secrets_dir="/run/secrets" if Path("/run/secrets").is_dir() else None,
-        extra="forbid",
+        env_file_encoding="utf-8",
+        secrets_dir=_APP_SECRETS_DIR if _APP_SECRETS_DIR.is_dir() else None,
+        extra="forbid",  # safe with an app-dedicated secrets_dir; use extra="ignore" for shared /run/secrets
         frozen=True,
     )
 
@@ -32,7 +36,7 @@ def get_settings() -> AppSettings:
 ## Key Safeguards
 
 1. **Unwrap only at the sink:** Call `.get_secret_value()` right where the SDK/driver requires a raw string; never pass unwrapped strings into structured loggers, exception messages, or serialized API responses.
-2. **File-mounted secrets (`secrets_dir`):** Prefer Docker/Kubernetes mounted tmpfs secret files (`/run/secrets/<field_name>`) over plain environment variables when possible, because environment variables are visible via `/proc/<pid>/environ` and crash dumps.
+2. **File-mounted secrets (`secrets_dir`):** Prefer Docker/Kubernetes mounted tmpfs secret files over plain environment variables when possible, because environment variables are visible via `/proc/<pid>/environ` and crash dumps. Mount an app-dedicated subdirectory (`/run/secrets/myapp/<env_prefix><field_name>`, e.g., `app_database_url` when `env_prefix="APP_"`) when using `extra="forbid"`; if pointing at a shared `/run/secrets` directory that contains unrelated files or Kubernetes metadata symlinks, switch to `extra="ignore"` or customize `SecretsSettingsSource` so startup does not fail with `ValidationError`.
 3. **Never ship `.env` in builds or containers:** Add `.env`, `.env.*` (except `.env.example` with dummy placeholders) to `.gitignore` and `.dockerignore`.
 4. **Testing with `get_settings()`:** Override via FastAPI `app.dependency_overrides[get_settings]` or call `get_settings.cache_clear()` in test fixtures rather than mutating globals.
-5. **Strict validation:** Use `extra="forbid"` and explicit bounds (`ge=`, `le=`, `pattern=`) so misconfigured secrets or typos fail fast at startup instead of silently falling back to insecure defaults.
+5. **Strict validation:** Pair `extra="forbid"` (with an app-dedicated `secrets_dir`) and explicit bounds (`ge=`, `le=`, `pattern=`) so misconfigured secrets or typos fail fast at startup instead of silently falling back to insecure defaults.

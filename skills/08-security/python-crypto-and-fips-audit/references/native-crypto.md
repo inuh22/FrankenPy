@@ -1,6 +1,6 @@
 # Native crypto: validated providers, vendoring, and per-language rules
 
-Companion to SKILL steps 4 and 6. The *algorithm* verdicts are in
+Companion to the compiled-extension and native-linkage audit workflow in `SKILL.md`. The *algorithm* verdicts are in
 `fips-primer.md`; *how to inspect a binary* is in `binary-inspection.md`. Cited
 from the sources in `SKILL.md` plus the vendor pages linked inline.
 
@@ -287,4 +287,4 @@ crypto-policies — is laid out in [`trust-store.md`](trust-store.md).
   own bundle at build time.)
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/crypto-fips-audit/reference/native-crypto.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/crypto-fips-audit/reference/native-crypto.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated step cross-reference to match FrankenPy `SKILL.md` workflow sections and appended this provenance footer. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._

@@ -153,8 +153,10 @@ torch's include dirs, libraries, ABI flags, and a `-DTORCH_EXTENSION_NAME`. In
 CMake, reproduce them with torch's own CMake package:
 
 ```cmake
-# expose torch's CMake config: -Ccmake.define.CMAKE_PREFIX_PATH=$(python -c
-# 'import torch;print(torch.utils.cmake_prefix_path)') — or find it in CMake.
+# Expose torch's CMake config: either build with --no-build-isolation using
+# -Ccmake.define.CMAKE_PREFIX_PATH=$(python -c 'import torch;print(torch.utils.cmake_prefix_path)'),
+# or add "torch>=2.10" to build-system.requires and query torch via ${Python_EXECUTABLE}
+# inside CMakeLists.txt so PEP 517 isolated builds resolve Torch inside the build env.
 find_package(Torch REQUIRED)
 target_link_libraries(_C PRIVATE ${TORCH_LIBRARIES})        # classic ABI: link torch
 target_compile_definitions(_C PRIVATE TORCH_EXTENSION_NAME=_C)
@@ -162,8 +164,10 @@ target_compile_definitions(_C PRIVATE TORCH_EXTENSION_NAME=_C)
 
 If you are *also* porting to the stable ABI (`port-to-torch-stable-abi`), do
 **not** link torch: use `find_package(Torch REQUIRED)` for headers/flags only,
-drop `${TORCH_LIBRARIES}`, and add `-DTORCH_TARGET_VERSION=…` — the kvcached
-nanobind branch in `reference/examples.md` is exactly this case.
+drop `${TORCH_LIBRARIES}`, add `target_include_directories(_C PRIVATE ${TORCH_INCLUDE_DIRS})`,
+and define `TORCH_TARGET_VERSION` (e.g.
+`target_compile_definitions(_C PRIVATE TORCH_TARGET_VERSION=0x020a000000000000ULL)`) —
+the kvcached nanobind branch in `reference/examples.md` is exactly this case.
 
 ## 5. Configure `[tool.scikit-build]`
 
@@ -297,7 +301,7 @@ Python versions, `test-requires`, and an audit gate (e.g. `abi3audit` for abi3
 wheels, `auditwheel`/`delocate` for manylinux/macOS). CMake caching + `ccache`
 still applies inside the CI containers. For the publish/release half — building
 wheels from the sdist, Trusted Publishing to PyPI, hardened permissions — see
-[`secure-python-release-pipeline`](../../skills/07-tooling-and-packaging/python-release-pipeline/SKILL.md).
+[`python-release-pipeline`](../../skills/07-tooling-and-packaging/python-release-pipeline/SKILL.md).
 
 ## 11. Verify and delete the old build
 
@@ -315,4 +319,4 @@ wheels from the sdist, Trusted Publishing to PyPI, hardened permissions — see
 incremental rebuild work; docs/CI no longer invoke `setup.py`.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-scikit-build-core/SKILL.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative paths for `native-extensions/` layout (`../../GUARDRAILS.md` and FrankenPy skill links) and appended this provenance footer. See [../LICENSE](../LICENSE), [../../LICENSES/Apache-2.0.txt](../../LICENSES/Apache-2.0.txt), [../../NOTICE](../../NOTICE), and [../../SOURCES.md](../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-scikit-build-core/SKILL.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative paths and link labels for `native-extensions/` layout (`../../GUARDRAILS.md` and `python-release-pipeline`), synchronized stable-ABI `target_include_directories(${TORCH_INCLUDE_DIRS})` + `TORCH_TARGET_VERSION` guidance with `reference/examples.md`, added PEP 517 isolation note for `CMAKE_PREFIX_PATH`, and appended this provenance footer. See [../LICENSE](../LICENSE), [../../LICENSES/Apache-2.0.txt](../../LICENSES/Apache-2.0.txt), [../../NOTICE](../../NOTICE), and [../../SOURCES.md](../../SOURCES.md)._

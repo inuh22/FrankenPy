@@ -93,6 +93,8 @@ find_package(Torch REQUIRED)         # headers + ABI flag only; never linked
 
 # STABLE_ABI => .abi3.so on Python >=3.12, ordinary extension below
 nanobind_add_module(_C STABLE_ABI NB_STATIC ${KVCACHED_SOURCES})
+target_include_directories(_C PRIVATE ${TORCH_INCLUDE_DIRS})
+target_compile_definitions(_C PRIVATE TORCH_TARGET_VERSION=0x020a000000000000ULL)
 # CUDA: find_package(CUDAToolkit REQUIRED) and target_link_libraries as needed
 install(TARGETS _C LIBRARY DESTINATION kvcached)
 ```
@@ -123,4 +125,4 @@ Build-time overrides (no file edits): `-Ccmake.define.X=Y`, `-Ccmake.args=-DX=Y`
 `-Cbuild-dir=…`, `-Cwheel.py-api=…`.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/port-to-scikit-build-core/reference/examples.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-scikit-build-core/reference/examples.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): added `target_include_directories` (`${TORCH_INCLUDE_DIRS}`) and `TORCH_TARGET_VERSION` compile definition to the Torch/nanobind CMake example and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

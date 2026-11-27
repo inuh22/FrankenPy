@@ -1,6 +1,6 @@
 # Python source audit: stdlib behavior and the package list
 
-Companion to SKILL step 3. Algorithm verdicts are in `fips-primer.md`; native
+Companion to the Python source audit workflow in `SKILL.md`. Algorithm verdicts are in `fips-primer.md`; native
 linkage (for compiled deps like `cryptography`) is in `binary-inspection.md` /
 `native-crypto.md`. Cited from CPython docs, PyPI project pages, and the CPython
 FIPS issues linked inline.
@@ -41,7 +41,7 @@ FIPS issues linked inline.
 - Follows OpenSSL, which on RHEL/Fedora is wired to `/etc/crypto-policies`.
   **A bare `ssl.create_default_context()` is the compliant path** (inherits system
   policy *and* the OS trust store) — don't flag it on its own. Flag as policy
-  overrides (system-integration class, SKILL step 7): `ctx.set_ciphers("…")`, pinning
+  overrides (system-integration class in `SKILL.md`): `ctx.set_ciphers("…")`, pinning
   `minimum_version`/`maximum_version` to a fixed `TLSVersion`, deprecated
   `OP_NO_TLS*` / `PROTOCOL_TLSv1_2`, or a bare `SSLContext(...)` with manual
   cipher/version tightening.
@@ -178,7 +178,7 @@ Not every one is a finding — most reduce to "links system OpenSSL, uses defaul
 
 ### Insecure use of otherwise-approved crypto (weak crypto, independent of FIPS)
 
-The **weak-crypto class (use case 2 / SKILL step 8)** — AES-ECB, RSA PKCS#1 v1.5
+The **weak-crypto class (use case 2 in `SKILL.md`)** — AES-ECB, RSA PKCS#1 v1.5
 encryption, hand-rolled RSA/modexp, static/reused IV/nonce, timing-unsafe comparison,
 weak key sizes, `random` for secrets, disabled TLS verification, legacy ciphers — now
 lives in its own lens: [`weak-crypto.md`](weak-crypto.md) (with the greps and the
@@ -187,7 +187,7 @@ FIPS-140 findings. The pure-Python `rsa`/`ecdsa` packages appear in the table be
 
 ## Problematic PyPI packages
 
-Verdict legend (align with SKILL step 8): **NON-APPROVED** = implements/bundles
+Verdict legend (align with the three finding classes in `SKILL.md`): **NON-APPROVED** = implements/bundles
 crypto no validated module provides; **CONDITIONAL** = OK only if it links the
 system OpenSSL/FIPS provider (check the artifact — `binary-inspection.md`);
 **CONTEXT** = only a problem in a security context.
@@ -255,7 +255,7 @@ grep -REn 'certifi|webpki|rustls-native-certs' .
 # CA / trust-store overrides (system-integration class — swaps the OS trust store):
 grep -REn 'cafile\s*=|capath\s*=|cadata\s*=|ca_certs\s*=|ca_cert_dir\s*=|CAINFO|CAPATH|REQUESTS_CA_BUNDLE|CURL_CA_BUNDLE|load_verify_locations' .
 # Weak/insecure-crypto greps (ECB, RSA v1.5, IV reuse, weak keys, legacy ciphers,
-# verify=False, timing-unsafe compare) + the source linters: reference/weak-crypto.md.
+# verify=False, timing-unsafe compare) + the source linters: references/weak-crypto.md.
 ```
 
 ## Crypto scanners (source pass) — see `weak-crypto.md`
@@ -267,4 +267,4 @@ decide FIPS approval** — strong-but-non-approved primitives (ChaCha20-Poly1305
 X25519, scrypt/Argon2) stay silent yet fail FIPS (`fips-primer.md`).
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/crypto-fips-audit/reference/python-audit.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/crypto-fips-audit/reference/python-audit.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated step cross-references and `references/weak-crypto.md` path to match FrankenPy layout and appended this provenance footer. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._

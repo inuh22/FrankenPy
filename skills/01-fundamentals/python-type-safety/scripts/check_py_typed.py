@@ -44,7 +44,7 @@ SKIP_DIRS = {
     "__pycache__",
 }
 
-VALID_PKG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+VALID_PKG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:[./][A-Za-z_][A-Za-z0-9_]*)*$")
 
 failures = 0
 
@@ -56,26 +56,49 @@ def report(status: str, check: str, detail: str) -> None:
     print(f"{status} {check}: {detail}")
 
 
-def candidate_packages(root: Path) -> list[Path]:
-    """Import packages under <root>/src/ (preferred) or <root>/, by __init__.py."""
-    found: list[Path] = []
+def _namespace_subpackages(child: Path, base: Path) -> list[tuple[Path, str]]:
+    """Return PEP 420 leaf subpackages (where PEP 561 places py.typed) under a namespace root."""
+    # If direct .py/.pyi/py.typed files exist in child itself, treat child as a PEP 420 package.
+    if any(
+        p.is_file() and (p.name == "py.typed" or p.suffix in (".py", ".pyi"))
+        for p in child.iterdir()
+    ):
+        return [(child, child.relative_to(base).as_posix())]
+    found: list[tuple[Path, str]] = []
+    for sub in sorted(child.iterdir()):
+        if not sub.is_dir() or sub.name in SKIP_DIRS or sub.name.startswith("."):
+            continue
+        if (sub / "__init__.py").is_file():
+            found.append((sub, sub.relative_to(base).as_posix()))
+        else:
+            found.extend(_namespace_subpackages(sub, base))
+    return found
+
+
+def candidate_packages(root: Path) -> list[tuple[Path, str]]:
+    """Import packages under <root>/src/ (preferred) or <root>/, supporting PEP 420 namespaces."""
     for base in (root / "src", root):
         if not base.is_dir():
             continue
+        regular: list[tuple[Path, str]] = []
+        namespaces: list[tuple[Path, str]] = []
         for child in sorted(base.iterdir()):
             if (
                 child.is_dir()
                 and child.name not in SKIP_DIRS
                 and not child.name.startswith(".")
-                and (child / "__init__.py").is_file()
             ):
-                found.append(child)
+                if (child / "__init__.py").is_file():
+                    regular.append((child, child.name))
+                else:
+                    namespaces.extend(_namespace_subpackages(child, base))
+        found = regular or namespaces
         if found:
-            break  # src layout wins; don't mix in flat-layout lookalikes
-    return found
+            return found  # src layout wins; don't mix in flat-layout lookalikes
+    return []
 
 
-def locate_package(root: Path, name: str | None) -> Path | None:
+def locate_package(root: Path, name: str | None) -> tuple[Path, str] | None:
     if name:
         if not VALID_PKG_RE.fullmatch(name):
             report(
@@ -84,14 +107,17 @@ def locate_package(root: Path, name: str | None) -> Path | None:
                 f"invalid Python import package name {name!r}",
             )
             return None
+        rel_pkg = name.replace(".", "/")
         for base in (root / "src", root):
-            pkg = base / name
-            if (pkg / "__init__.py").is_file():
-                return pkg
+            pkg = base / rel_pkg
+            if (pkg / "__init__.py").is_file() or (
+                pkg.is_dir() and bool(_namespace_subpackages(pkg, base))
+            ):
+                return pkg, rel_pkg
         report(
             "ERROR",
             "source",
-            f"package {name!r} not found under {root}/src or {root} (no __init__.py)",
+            f"package {name!r} not found under {root}/src or {root} (no __init__.py or PEP 420 files)",
         )
         return None
     candidates = candidate_packages(root)
@@ -99,20 +125,38 @@ def locate_package(root: Path, name: str | None) -> Path | None:
         report("ERROR", "source", f"no import package found under {root} — pass --package NAME")
         return None
     if len(candidates) > 1:
-        names = ", ".join(c.name for c in candidates)
+        names = ", ".join(rel for _, rel in candidates)
         report("ERROR", "source", f"multiple packages found ({names}) — pass --package NAME")
         return None
     return candidates[0]
 
 
 def newest(dist: Path, pattern: str) -> Path | None:
-    matches = sorted(dist.glob(pattern), key=lambda p: p.stat().st_mtime)
-    return matches[-1] if matches else None
+    timed: list[tuple[float, Path]] = []
+    for p in dist.glob(pattern):
+        try:
+            if p.is_file():
+                timed.append((p.stat().st_mtime, p))
+        except OSError:
+            continue
+    if not timed:
+        return None
+    timed.sort(key=lambda item: (item[0], item[1].name))
+    return timed[-1][1]
 
 
-def contains_marker(members: list[str], pkg: str) -> bool:
-    target = f"{pkg}/py.typed"
-    return any(m == target or m.endswith("/" + target) for m in members)
+def contains_marker(members: list[str], pkg: str, *, is_wheel: bool = False) -> bool:
+    norm = [re.sub(r"^(?:\./)+", "", m) for m in members]
+    pkg_parts = pkg.split("/")
+    if is_wheel:
+        return f"{pkg}/py.typed" in norm
+    for m in norm:
+        parts = m.split("/")
+        if len(parts) == 2 + len(pkg_parts) and parts[1:] == [*pkg_parts, "py.typed"]:
+            return True
+        if len(parts) == 3 + len(pkg_parts) and parts[1:] == ["src", *pkg_parts, "py.typed"]:
+            return True
+    return False
 
 
 def check_wheel(dist: Path, pkg: str) -> None:
@@ -128,7 +172,7 @@ def check_wheel(dist: Path, pkg: str) -> None:
     except (OSError, zipfile.BadZipFile) as exc:
         report("ERROR", "wheel", f"cannot read {whl.name}: {exc}")
         return
-    if contains_marker(members, pkg):
+    if contains_marker(members, pkg, is_wheel=True):
         report("OK", "wheel", f"{whl.name} contains {pkg}/py.typed")
     else:
         report(
@@ -186,11 +230,11 @@ def main() -> int:
         return 2
     dist = (args.dist or root / "dist").resolve()
 
-    pkg_dir = locate_package(root, args.package)
-    if pkg_dir is None:
+    found = locate_package(root, args.package)
+    if found is None:
         print(f"FAIL: {failures} error(s)")
         return 1
-    pkg = pkg_dir.name
+    pkg_dir, pkg = found
 
     marker = pkg_dir / "py.typed"
     if marker.is_file():

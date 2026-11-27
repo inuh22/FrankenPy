@@ -57,6 +57,12 @@ class AllowedTool(StrEnum):
     GET_ORDER_STATUS = "get_order_status"
 
 
+class SearchDocsArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    query: str = Field(min_length=1, max_length=256)
+    limit: int = Field(default=5, ge=1, le=20)
+
+
 class ToolCallArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     order_id: int = Field(gt=0)
@@ -77,9 +83,16 @@ def execute_agent_tool(
     except ValueError as exc:
         raise PermissionError(f"Tool not permitted: {tool_name!r}") from exc
 
+    if tool is AllowedTool.SEARCH_DOCS:
+        search_args = SearchDocsArgs.model_validate(raw_args)
+        # Always bind tenant_id in host code — never trust tenant filters from model args
+        return search_docs_for_tenant(
+            query=search_args.query,
+            limit=search_args.limit,
+            tenant_id=authenticated_tenant_id,
+        )
     if tool is AllowedTool.GET_ORDER_STATUS:
         args = ToolCallArgs.model_validate(raw_args)
-        # Enforce tenant isolation in host code — never trust tenant_id from model args
         return fetch_order_for_tenant(order_id=args.order_id, tenant_id=authenticated_tenant_id)
     raise PermissionError("Unhandled tool")
 ```

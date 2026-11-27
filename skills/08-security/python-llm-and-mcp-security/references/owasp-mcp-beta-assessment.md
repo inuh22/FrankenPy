@@ -20,7 +20,7 @@
 ## Hardened MCP Server Checklist (Python)
 
 - [ ] Every tool defines a strict Pydantic v2 input model with `extra="forbid"`, explicit string `max_length`, and numeric bounds.
-- [ ] File tools enforce canonical `Path.is_relative_to(allowed_root)` and reject symlinks/null bytes.
+- [ ] File tools enforce canonical `Path.is_relative_to(allowed_root)`, reject symlinks/null bytes, and open files with `os.O_NOFOLLOW` (or verify `lstat` per path component) to mitigate TOCTOU symlink swaps.
 - [ ] Remote MCP servers require TLS + OAuth 2.1/mTLS authentication with explicit `aud` validation and per-principal authorization.
 - [ ] Destructive/state-mutating tools are annotated as non-read-only and gated behind explicit user approval.
 - [ ] All tool invocations emit structured audit logs (`actor_id`, `tool_name`, `outcome`, redacted args) without logging raw credentials.

@@ -111,7 +111,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@<commit-sha>        # vX.Y.Z
-      - run: uv export --format requirements-txt --no-emit-project -o audit-req.txt
+      - run: uv export --locked --format requirements-txt --no-emit-project -o audit-req.txt
       - run: uvx --from pip-audit==2.10.1 pip-audit -r audit-req.txt --no-deps
         # ==2.10.1 is an example pin — substitute the current verified PyPI release
 ```
@@ -157,8 +157,10 @@ Frame Scorecard as a heuristic posture dashboard, not a hard PR gate.
 | `syft` | SPDX / CycloneDX | Container images or polyglot repos |
 
 ```bash
-uv export --format requirements-txt --no-emit-project -o /tmp/sbom-req.txt
-uvx --from cyclonedx-bom==7.3.1 cyclonedx-py requirements /tmp/sbom-req.txt -o sbom.cdx.json
+tmp_sbom="$(mktemp)"
+trap 'rm -f -- "$tmp_sbom"' EXIT
+uv export --locked --format requirements-txt --no-emit-project -o "$tmp_sbom"
+uvx --from cyclonedx-bom==7.3.1 cyclonedx-py requirements "$tmp_sbom" -o sbom.cdx.json
 # ==7.3.1 is an example pin — substitute the current verified PyPI release
 ```
 
@@ -175,7 +177,8 @@ steps:
   - uses: actions/attest-build-provenance@<commit-sha>   # vX.Y.Z
     with:
       subject-path: "dist/*"
-  - uses: actions/attest-sbom@<commit-sha>               # vX.Y.Z
+  # Prefer consolidated actions/attest (replaces deprecated actions/attest-sbom):
+  - uses: actions/attest@<commit-sha>                    # vX.Y.Z
     with:
       subject-path: "dist/*"
       sbom-path: "sbom.cdx.json"

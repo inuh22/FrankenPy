@@ -25,7 +25,7 @@ vulnerability auditing in
 
 | Package Shape | Recommended Backend | Notes |
 |---|---|---|
-| Simple pure-Python `uv` package (static version, single `src/<pkg>`) | **`uv_build`** (`requires = ["uv_build>=0.9,<0.10"]`) | Fast, zero extra runtime deps; always upper-cap the build backend minor |
+| Simple pure-Python `uv` package (static version, single `src/<pkg>`) | **`uv_build`** (`requires = ["uv_build>=0.13,<0.14"]`) | Fast, zero extra runtime deps; always upper-cap the build backend minor to match your `uv` line |
 | Pure-Python library needing VCS/dynamic versioning (`hatch-vcs`) or custom build hooks | **`hatchling`** | Standard PyPA pure-Python workhorse |
 | Compiled C/C++/Cython/Fortran extensions | **`meson-python`** or **`scikit-build-core`** | See `../../../native-extensions/` |
 | Rust extensions | **`maturin`** | Native Cargo + PyO3 wheel builds |
@@ -86,4 +86,4 @@ dev = ["pytest>=8.4", "ruff>=0.14", "mypy>=1.18"]
 - Read-only verifier: [`scripts/check_wheel.py`](scripts/check_wheel.py)
 
 ---
-_Provenance: Consolidated from `paldom_python-skills/python-packaging` (MIT, Copyright Paldom), `tiran_agent-skills/choose-python-build-backend` & `modernize-python-metadata` (Apache-2.0, Copyright Christian Heimes), `software-engineering-skills/uv-package-manager` (MIT), and `agent-skills-standard/python-tooling` (MIT). See [SOURCES.md](../../../SOURCES.md)._
+_License & Provenance: Distributed under the MIT License ([LICENSES/MIT.txt](../../../LICENSES/MIT.txt)). Consolidated from `paldom_python-skills/python-packaging` (MIT, Copyright Paldom), `tiran_agent-skills/choose-python-build-backend` & `modernize-python-metadata` (Apache-2.0, Copyright Christian Heimes; conceptual lineage only — see `references/build-backends-and-metadata.md` for Apache-2.0 reference), `software-engineering-skills/uv-package-manager` (MIT), and `agent-skills-standard/python-tooling` (MIT). See [SOURCES.md](../../../SOURCES.md)._

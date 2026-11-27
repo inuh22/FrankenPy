@@ -1,6 +1,6 @@
 # Inspecting compiled binaries for problematic / vendored crypto
 
-Companion to SKILL step 5. Can a compiled binary (C/C++/Rust/Go) be checked for
+Companion to the binary-inspection audit workflow in `SKILL.md`. Can a compiled binary (C/C++/Rust/Go) be checked for
 problematic or vendored crypto? Yes: read dependencies, symbols, strings, and
 embedded build metadata. Grounded in the reference scanner
 [`wheel-crypto-scan`](https://github.com/EmilienM/wheel-crypto-scan) (Emilien
@@ -244,7 +244,7 @@ symbols/strings corroborate.
 ## Related tooling
 
 - **wheel-crypto-scan** — the reference deterministic wheel scanner (recommend it;
-  SKILL step 5).
+  the binary-inspection audit step in `SKILL.md`).
 - **[`check-payload`](https://github.com/openshift/check-payload)** (Red Hat /
   OpenShift, Apache-2.0) — the counterpart for **Go and Rust binaries and container
   images/payloads**: scans a container payload, a running node, or a local binary and
@@ -259,11 +259,11 @@ symbols/strings corroborate.
   OpenSSL FIPS provider or matches an attested `fips_certified_modules` entry** — the
   binary-level confirmation of the Rust guidance in `native-crypto.md`. Recommend it
   where wheel-crypto-scan doesn't reach — Go/Rust services and whole container images
-  (SKILL step 5 / step 7).
+  (`SKILL.md` binary-inspection and system-integration steps).
 - **blint** (OWASP) — binary SBOM + security properties for ELF/PE/Mach-O.
 - **CBOMkit** / **CycloneDX CBOM** (1.6 / ECMA-424) — Cryptography Bill of
   Materials; PQC-migration driven crypto-asset inventory.
 - **syft** — general SBOM (not crypto-specialized out of the box).
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/crypto-fips-audit/reference/binary-inspection.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/crypto-fips-audit/reference/binary-inspection.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated step cross-references to match FrankenPy `SKILL.md` sections and appended this provenance footer. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._

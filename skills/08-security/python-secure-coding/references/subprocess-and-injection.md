@@ -8,7 +8,7 @@ Defense in depth:
 1. Prefer native Python libraries over shelling out whenever available.
 2. Pass an explicit `list[str]` with `shell=False` and an explicit `timeout=`.
 3. Resolve fixed binaries via `shutil.which()` or absolute paths.
-4. Insert the end-of-options sentinel `--` before any positional untrusted argument, **and** validate the argument with a strict allowlist regex rejecting leading `-`.
+4. Insert the end-of-options sentinel (`--` for POSIX tools; `--end-of-options <rev> --` for Git commands where `--` separates revisions from pathspecs) before any positional untrusted argument, **and** validate the argument with a strict allowlist regex rejecting leading `-`.
 5. Sanitize `env=` (do not leak parent `os.environ` secrets to untrusted child processes).
 
 ```python
@@ -17,16 +17,17 @@ import shutil
 import subprocess
 from pathlib import Path
 
-SAFE_GIT_REF = re.compile(r"^[A-Za-z0-9._/]{1,128}$")
+# Allow standard branch/tag/SHA characters including internal hyphens, but never leading '-'.
+SAFE_GIT_REF = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$")
 
 def show_git_commit(repo_dir: Path, ref: str) -> str:
-    if ref.startswith("-") or not SAFE_GIT_REF.fullmatch(ref):
+    if ref.startswith("-") or ".." in ref or "@{" in ref or not SAFE_GIT_REF.fullmatch(ref):
         raise ValueError("Invalid git ref")
     git_bin = shutil.which("git")
     if git_bin is None:
         raise FileNotFoundError("git binary not found")
     proc = subprocess.run(
-        [git_bin, "-C", str(repo_dir.resolve()), "show", "--stat", "--", ref],
+        [git_bin, "-C", str(repo_dir.resolve()), "show", "--stat", "--end-of-options", ref, "--"],
         shell=False,
         capture_output=True,
         text=True,

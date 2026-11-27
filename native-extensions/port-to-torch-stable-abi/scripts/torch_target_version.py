@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) Christian Heimes (tiran_agent-skills)
 # Licensed under the Apache License, Version 2.0 (see ../../../LICENSES/Apache-2.0.txt, ../../LICENSE, and ../../../NOTICE).
-# Copied verbatim from tiran_agent-skills/skills/port-to-torch-stable-abi/scripts/torch_target_version.py (added license/provenance header).
+# Adapted from tiran_agent-skills/skills/port-to-torch-stable-abi/scripts/torch_target_version.py.
+# FrankenPy modifications (Apache-2.0 §4(b)): added strict MAJOR.MINOR parsing, 64-bit bounds and
+# lower-48-bit validation in decode(), clean CLI error handling (exit 2), and license/provenance header.
 """Encode/decode PyTorch's TORCH_TARGET_VERSION.
 
 The stable-ABI floor is passed to the compiler as a 64-bit hex token where the
@@ -40,14 +42,21 @@ def decode(value: int) -> tuple[int, int]:
 
     Accepts the value read back from ``_C.TORCH_TARGET_VERSION`` on a stable build.
     """
+    if isinstance(value, bool) or not (0 <= value <= 0xFFFFFFFFFFFFFFFF):
+        raise ValueError(f"TORCH_TARGET_VERSION must be an unsigned 64-bit integer, got {value!r}")
+    if (value & 0x0000FFFFFFFFFFFF) != 0:
+        raise ValueError(
+            f"unexpected non-zero lower 48 bits in TORCH_TARGET_VERSION token 0x{value:016x} "
+            "(expected (major << 56) | (minor << 48))"
+        )
     return (value >> 56) & 0xFF, (value >> 48) & 0xFF
 
 
 def _parse_version(text: str) -> tuple[int, int]:
-    major, _, minor = text.partition(".")
-    if not minor:
-        raise ValueError(f"expected MAJOR.MINOR, got {text!r}")
-    return int(major), int(minor)
+    parts = text.strip().split(".")
+    if len(parts) != 2 or not all(p.isdigit() for p in parts):
+        raise ValueError(f"expected MAJOR.MINOR (two non-negative integers), got {text!r}")
+    return int(parts[0]), int(parts[1])
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -62,13 +71,17 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
-    if args.cmd == "encode":
-        major, minor = _parse_version(args.version)
-        print(f"0x{encode(major, minor):016x}")
-    else:  # decode
-        value = int(args.token, 0)  # base 0 -> honours a 0x prefix, else decimal
-        major, minor = decode(value)
-        print(f"{major}.{minor}")
+    try:
+        if args.cmd == "encode":
+            major, minor = _parse_version(args.version)
+            print(f"0x{encode(major, minor):016x}")
+        else:  # decode
+            value = int(args.token, 0)  # base 0 -> honours a 0x prefix, else decimal
+            major, minor = decode(value)
+            print(f"{major}.{minor}")
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
     return 0
 
 

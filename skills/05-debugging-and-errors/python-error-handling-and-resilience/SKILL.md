@@ -54,16 +54,26 @@ policies live in
 
 ```python
 import httpx
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential_jitter
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    stop_after_delay,
+    wait_exponential_jitter,
+)
 
 
-class TransientUpstreamError(RuntimeError):
+class AppError(Exception):
+    """Project root domain exception."""
+
+
+class TransientUpstreamError(AppError):
     """Raised on retryable 5xx / 429 / network failures."""
 
 
 @retry(
     retry=retry_if_exception_type((httpx.TimeoutException, httpx.ConnectError, TransientUpstreamError)),
-    stop=stop_after_attempt(4),
+    stop=stop_after_attempt(4) | stop_after_delay(30),
     wait=wait_exponential_jitter(initial=0.5, max=10.0),
     reraise=True,
 )
@@ -75,6 +85,7 @@ def submit_charge(client: httpx.Client, *, idempotency_key: str, payload: dict[s
         timeout=httpx.Timeout(5.0, connect=2.0),
     )
     if resp.status_code in (429, 502, 503, 504):
+        # Honor Retry-After (via custom tenacity wait callback) for 429/503 in production.
         raise TransientUpstreamError(f"Upstream transient status {resp.status_code}")
     resp.raise_for_status()
     return resp.json()

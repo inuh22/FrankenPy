@@ -35,6 +35,7 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
 ```
 
 Enable alerts and security updates via repo settings or CLI:

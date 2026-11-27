@@ -77,7 +77,7 @@ Before publishing or scaffolding a new project:
 ## 4. Repository Health Audit Checklist
 
 When auditing an existing Python repository, check:
-- Layout & packaging: `src/` layout, `pyproject.toml` with `requires-python >= "3.11"`,
+- Layout & packaging: `src/` layout, `pyproject.toml` with `requires-python = ">=3.11"`,
   committed lockfile (`uv.lock` or `pylock.toml`).
 - Quality gates: Ruff config, pinned static type checker, pytest with branch
   coverage.
@@ -92,4 +92,4 @@ When auditing an existing Python repository, check:
 - [Repository Health Audit Checklist](references/repo-health-checklist.md)
 
 ---
-_Provenance: Consolidated from `software-engineering-skills/python-project-structure` (MIT), `tiran_agent-skills/bootstrap-python-project` (Apache-2.0, Copyright Christian Heimes), `minhhh_agent-skills/python-project-health` (Apache-2.0, Copyright 2026 Mark Proctor), PEP 8, and the official PyPA Packaging User Guide (`src` layout). See [SOURCES.md](../../../SOURCES.md)._
+_License & Provenance: Distributed under the MIT License ([LICENSES/MIT.txt](../../../LICENSES/MIT.txt)). Consolidated from `software-engineering-skills/python-project-structure` (MIT), `tiran_agent-skills/bootstrap-python-project` (Apache-2.0, Copyright Christian Heimes; conceptual lineage only), `minhhh_agent-skills/python-project-health` (Apache-2.0, Copyright 2026 Mark Proctor; conceptual lineage only), PEP 8, and the official PyPA Packaging User Guide (`src` layout). See [SOURCES.md](../../../SOURCES.md)._

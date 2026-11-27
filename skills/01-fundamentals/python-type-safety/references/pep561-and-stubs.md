@@ -27,7 +27,7 @@ While an application gates on one checker, a published typed library has consume
 
 ```bash
 # Check stub accuracy against actual runtime objects
-uv run mypy.stubtest my_package
+uv run stubtest my_package
 
 # Check public API type completeness (0 unknown/partially-unknown exports)
 uv run pyright --verifytypes my_package --ignoreexternal

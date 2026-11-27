@@ -4,20 +4,27 @@
 
 ```python
 from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 
 def build_session_factory(database_url: str) -> sessionmaker:
+    url = make_url(database_url)
+    # libpq-style connect_args apply to psycopg/psycopg2; asyncpg uses
+    # ssl=ssl_ctx & server_settings={"statement_timeout": "5000", "lock_timeout": "2000"}.
+    connect_args: dict[str, object] = {}
+    if url.get_backend_name() == "postgresql" and url.get_driver_name() in ("psycopg", "psycopg2"):
+        connect_args = {
+            "sslmode": "verify-full",
+            "options": "-c statement_timeout=5000 -c lock_timeout=2000",
+        }
     engine = create_engine(
-        database_url,
+        url,
         pool_size=10,
         max_overflow=10,
         pool_pre_ping=True,
         pool_recycle=1800,
-        connect_args={
-            "sslmode": "verify-full",
-            "options": "-c statement_timeout=5000 -c lock_timeout=2000",
-        },
+        connect_args=connect_args,
     )
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 ```
@@ -36,11 +43,13 @@ def upgrade() -> None:
             "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_orders_tenant_created "
             "ON orders (tenant_id, created_at DESC)"
         )
-    op.execute(
-        "ALTER TABLE orders ADD CONSTRAINT ck_orders_total_nonneg "
-        "CHECK (total_cents >= 0) NOT VALID"
-    )
-    op.execute("ALTER TABLE orders VALIDATE CONSTRAINT ck_orders_total_nonneg")
+        # Run ADD ... NOT VALID and VALIDATE in separate committed statements so the
+        # brief ACCESS EXCLUSIVE lock from ADD is released before the full-table scan.
+        op.execute(
+            "ALTER TABLE orders ADD CONSTRAINT ck_orders_total_nonneg "
+            "CHECK (total_cents >= 0) NOT VALID"
+        )
+        op.execute("ALTER TABLE orders VALIDATE CONSTRAINT ck_orders_total_nonneg")
 ```
 
 ## `psycopg` 3 & `asyncpg` Guidelines

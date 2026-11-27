@@ -49,7 +49,8 @@ Scan every Python PR for high-frequency Python failure modes:
   calls lacking explicit `timeout=`.
 - **Naive timestamps:** `datetime.utcnow()` or `datetime.now()` without `UTC`.
 - **Type & validation bypasses:** Bare `# type: ignore`, unchecked `cast()`,
-  `Model(**raw_dict)` without Pydantic `extra="forbid"`.
+  or passing untrusted dicts directly into ORM/dataclass constructors (`Model(**raw_dict)`)
+  without validating through a Pydantic v2 schema (`ConfigDict(extra="forbid")`).
 - **Query amplification:** ORM lazy loads inside loops (N+1) or unbounded
   `SELECT` without `LIMIT`.
 - **Test gaps:** Production behavior changed without corresponding unit/contract
@@ -57,12 +58,13 @@ Scan every Python PR for high-frequency Python failure modes:
 
 ## 3. Security Escalation Rule (Policy B)
 
-Any security issue discovered during general code review is automatically
-**`CRITICAL`** and escalates to
-[python-security-testing-and-review](../../08-security/python-security-testing-and-review/SKILL.md).
-**Never dismiss a code-level security bug under a "no exploit" pretext** —
-report `file:line`, CWE/impact, verification status (`confirmed`/`suspected`/
-`needs-verification`), and a concrete secure fix.
+Any security issue discovered during general code review escalates to
+[python-security-testing-and-review](../../08-security/python-security-testing-and-review/SKILL.md)
+and is graded using Category 8's severity rubric (`CRITICAL`/`HIGH` block merge;
+`MEDIUM`/`LOW` tracked without severity inflation). **Never dismiss a code-level
+security bug under a "no exploit" pretext** — report `file:line`, CWE/impact,
+verification status (`confirmed`/`suspected`/`needs-verification`), and a
+concrete secure fix.
 
 ## 4. Review Output Format
 
@@ -75,4 +77,4 @@ enforced by Ruff.
 - [Python PR Review Checklist, Silent Bugs & Test-Gap Rubric](references/review-checklist-and-rubric.md)
 
 ---
-_Provenance: Consolidated from `minhhh_agent-skills/python-code-review` & `code-review-principles` (Apache-2.0, Copyright 2026 Mark Proctor), `agent-skills-standard/common-code-review` & `specialist-test-gap-finder` (MIT), and `software-engineering-skills/code-review-expert` (MIT). See [SOURCES.md](../../../SOURCES.md)._
+_License & Provenance: Distributed under the MIT License ([LICENSES/MIT.txt](../../../LICENSES/MIT.txt)). Consolidated from `minhhh_agent-skills/python-code-review` & `code-review-principles` (Apache-2.0, Copyright 2026 Mark Proctor; conceptual lineage only), `agent-skills-standard/common-code-review` & `specialist-test-gap-finder` (MIT), and `software-engineering-skills/code-review-expert` (MIT). See [SOURCES.md](../../../SOURCES.md)._

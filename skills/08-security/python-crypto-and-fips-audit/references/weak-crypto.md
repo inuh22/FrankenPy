@@ -3,7 +3,7 @@
 The skill's **use case 2** and **finding class 3**: cryptography that is **insecure as
 used**, regardless of FIPS. Raise these **even on a FIPS host** — an approved algorithm
 can still be broken by *how* it's used, and these are real vulnerabilities off a FIPS
-host too. Keep them in their **own class** (SKILL step 8), distinct from
+host too. Keep them in their **own class** (see "Keep Three Finding Classes Strictly Distinct" in `SKILL.md`), distinct from
 *non-approved-but-strong* (`fips-primer.md`) and *system-integration / trust*
 (`trust-store.md`). Cited from the OWASP/CWE and library docs referenced inline; a
 source linter finds most of these fast (see "Find it," below).
@@ -104,7 +104,7 @@ Terse pointers — the linked sources have the detail:
   unrotatable, leaks via the repo/artifact. Move to a KMS/secret store; run a secret scanner.
 - **Token/JWT verification** (if present): `alg=none` and HS/RS algorithm confusion
   ([CWE-347](https://cwe.mitre.org/data/definitions/347.html)) — pin the expected alg server-side.
-- General checklists: [OWASP Top 10 A02 Cryptographic Failures](https://owasp.org/Top10/2021/A02_2021-Cryptographic_Failures/),
+- General checklists: [OWASP Top 10:2025 A04 Cryptographic Failures](https://owasp.org/Top10/2025/A04_2025-Cryptographic_Failures/),
   [OWASP WSTG — Testing for Weak Cryptography](https://owasp.org/www-project-web-security-testing-guide/).
 
 ## Find it: greps + linters
@@ -133,7 +133,7 @@ cover the weak-crypto class well but, by construction, **cannot decide FIPS appr
 
 - **[`ruff`](https://docs.astral.sh/ruff/rules/#flake8-bandit-s) — preferred.** Its
   flake8-bandit group reimplements Bandit under the **same codes**; no install
-  friction: `uvx ruff check --select S .`. Crypto/TLS/PKI rules: `S324`/`S303`
+  friction: `uvx --from 'ruff==0.15.6' ruff check --select S .` (pin to your repo's ruff version). Crypto/TLS/PKI rules: `S324`/`S303`
   (MD5/SHA-1 hashes), `S304` (DES/RC4/Blowfish/IDEA/CAST5/SEED), `S305` (ECB mode),
   `S311` (`random` for security), `S505` (RSA/DSA <2048, EC <224), `S501`
   (`verify=False`), `S502`/`S503` (SSLv2/3, TLSv1/1.1), `S504` (`wrap_socket` no
@@ -149,7 +149,7 @@ hand-rolled RSA/modexp, and — the crux for FIPS — cryptographically **strong
 non-approved** primitives (ChaCha20-Poly1305, BLAKE2/3, X25519, scrypt/Argon2/bcrypt):
 a linter stays silent because they aren't "weak," yet they fail FIPS (`fips-primer.md`).
 Vendored/static crypto, bundled CA stores, and hardcoded ciphersuites that bypass
-crypto-policies need the binary pass (`binary-inspection.md`) and SKILL steps 6-7.
+crypto-policies need the binary pass (`binary-inspection.md`) and the compiled-extension and reporting steps in `SKILL.md`.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/crypto-fips-audit/reference/weak-crypto.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/crypto-fips-audit/reference/weak-crypto.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated step cross-references to match FrankenPy `SKILL.md` sections, updated OWASP link to Top 10:2025 A04, pinned the `uvx ruff` example, and appended this provenance footer. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._

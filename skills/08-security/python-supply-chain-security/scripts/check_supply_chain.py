@@ -36,7 +36,32 @@ import subprocess
 import sys
 from pathlib import Path
 
-REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+REPO_SLUG_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?/[A-Za-z0-9_.-]+$")
+_GITHUB_CRITICAL_CODEOWNERS = frozenset({
+    ".github",
+    ".github/",
+    "/.github",
+    "/.github/",
+    ".github/*",
+    "/.github/*",
+    ".github/**",
+    "/.github/**",
+    ".github/workflows",
+    ".github/workflows/",
+    "/.github/workflows",
+    "/.github/workflows/",
+    ".github/workflows/*",
+    "/.github/workflows/*",
+    ".github/workflows/**",
+    "/.github/workflows/**",
+})
+
+
+def is_valid_repo_slug(slug: str) -> bool:
+    if not REPO_SLUG_RE.fullmatch(slug):
+        return False
+    owner, name = slug.split("/", 1)
+    return all(part not in (".", "..") and ".." not in part for part in (owner, name))
 
 results: list[tuple[str, str, str]] = []  # (level, check, detail)
 
@@ -50,6 +75,24 @@ def read(path: Path) -> str:
         return path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
+
+
+def strip_comment(line: str) -> str:
+    in_single = False
+    in_double = False
+    for idx, ch in enumerate(line):
+        if ch == "'" and not in_double:
+            in_single = not in_single
+        elif ch == '"' and not in_single:
+            in_double = not in_double
+        elif ch == "#" and not in_single and not in_double:
+            if idx == 0 or line[idx - 1].isspace():
+                return line[:idx]
+    return line
+
+
+def strip_comments(text: str) -> str:
+    return "\n".join(strip_comment(ln) for ln in text.splitlines())
 
 
 def workflow_texts(root: Path) -> dict[str, str]:
@@ -77,7 +120,7 @@ def check_dependabot(root: Path) -> None:
             ".github/dependabot.yml not found — no dependency-update automation",
         )
         return
-    text = read(cfg)
+    text = strip_comments(read(cfg))
     ecosystems = re.findall(r"package-ecosystem:\s*[\"']?([A-Za-z-]+)", text)
     if any(e in ("pip", "uv") for e in ecosystems):
         report(
@@ -117,6 +160,28 @@ def check_dependabot(root: Path) -> None:
         )
 
 
+def _requirement_entries(text: str) -> list[str]:
+    """Return logical non-comment, non-option requirement lines (joining backslash continuations)."""
+    entries: list[str] = []
+    buf: list[str] = []
+    for raw in text.splitlines():
+        line = strip_comment(raw).strip()
+        if not line:
+            if buf:
+                entries.append(" ".join(buf))
+                buf.clear()
+            continue
+        if line.endswith("\\"):
+            buf.append(line[:-1].strip())
+            continue
+        buf.append(line)
+        entries.append(" ".join(buf))
+        buf.clear()
+    if buf:
+        entries.append(" ".join(buf))
+    return [e for e in entries if e and not e.startswith("-")]
+
+
 def check_lockfile(root: Path) -> None:
     for name in ("uv.lock", "pylock.toml", "poetry.lock", "pdm.lock", "Pipfile.lock"):
         if (root / name).is_file():
@@ -128,8 +193,17 @@ def check_lockfile(root: Path) -> None:
         return
     reqs = sorted(root.glob("requirements*.txt")) + sorted(root.glob("requirements/*.txt"))
     if reqs:
-        if any("--hash=" in read(r) for r in reqs):
+        all_entries = [entry for r in reqs for entry in _requirement_entries(read(r))]
+        unhashed = [e for e in all_entries if "--hash=" not in e]
+        if all_entries and not unhashed:
             report("PASS", "lockfile", f"hash-pinned requirements ({reqs[0].name}, ...)")
+        elif all_entries and len(unhashed) < len(all_entries):
+            report(
+                "WARN",
+                "lockfile",
+                f"requirements files are only partially hash-pinned ({len(unhashed)} of {len(all_entries)} "
+                "entries lack --hash=) — substitution attacks remain possible",
+            )
         else:
             report(
                 "WARN",
@@ -156,17 +230,28 @@ def check_codeowners(root: Path) -> None:
                 for ln in text.splitlines()
                 if ln.strip() and not ln.lstrip().startswith("#") and ln.split()
             ]
-            if any(r.startswith((".github", "/.github")) for r in rules):
-                report("PASS", "codeowners", f"{rel} present and covers .github/")
+            github_indices = [i for i, r in enumerate(rules) if r in _GITHUB_CRITICAL_CODEOWNERS]
+            star_indices = [i for i, r in enumerate(rules) if r == "*"]
+            overridden_by_star = bool(
+                github_indices and star_indices and star_indices[-1] > github_indices[-1]
+            )
+            if github_indices and not overridden_by_star:
+                report("PASS", "codeowners", f"{rel} present and covers .github/ or .github/workflows/")
+            elif overridden_by_star:
+                report(
+                    "WARN",
+                    "codeowners-order",
+                    "catch-all '*' appears AFTER /.github/ rule — CODEOWNERS is "
+                    "last-match-wins, so it overrides /.github/ workflow protection",
+                )
             else:
                 report(
                     "WARN",
                     "codeowners",
-                    f"{rel} present but no rule for /.github/ — whoever edits "
+                    f"{rel} present but no rule covering /.github/ or /.github/workflows/ — whoever edits "
                     "workflows or dependabot.yml bypasses every other control",
                 )
-            star_rules = [i for i, r in enumerate(rules) if r == "*"]
-            if star_rules and star_rules[-1] == len(rules) - 1 and len(rules) > 1:
+            if star_indices and star_indices[-1] == len(rules) - 1 and len(rules) > 1 and not overridden_by_star:
                 report(
                     "WARN",
                     "codeowners-order",
@@ -182,7 +267,7 @@ def check_codeowners(root: Path) -> None:
 
 
 def check_workflows(root: Path) -> None:
-    flows = workflow_texts(root)
+    flows = {name: strip_comments(text) for name, text in workflow_texts(root).items()}
     joined = "\n".join(flows.values())
     if "codeql-action" in joined:
         report("PASS", "codeql", "CodeQL workflow present")
@@ -206,7 +291,10 @@ def check_workflows(root: Path) -> None:
         report("PASS", "scorecard", "OpenSSF Scorecard workflow present")
     else:
         report("NOTE", "scorecard", "no Scorecard workflow (optional posture dashboard)")
-    if re.search(r"attest-build-provenance|attest-sbom|cyclonedx|anchore/sbom-action", joined):
+    if re.search(
+        r"attest-build-provenance|attest-sbom|actions/attest@|cyclonedx|anchore/sbom-action",
+        joined,
+    ):
         report("PASS", "sbom-provenance", "SBOM/attestation step found in workflows")
     else:
         report(
@@ -215,18 +303,24 @@ def check_workflows(root: Path) -> None:
             "no SBOM/attestation step in workflows (optional; relevant at release)",
         )
     unpinned = []
+    uses_re = re.compile(r"^\s*(?:-\s*)?uses:\s*(['\"]?)([^'\"#\s]+)\1\s*$", re.MULTILINE)
     for name, text in flows.items():
-        for m in re.finditer(r"^\s*(?:-\s*)?uses:\s*([\w./-]+)@([\w.-]+)", text, re.MULTILINE):
-            action, ref = m.group(1), m.group(2)
-            if action.startswith("./"):
+        for m in uses_re.finditer(text):
+            ref = m.group(2)
+            if ref.startswith("./"):
                 continue
-            if not re.fullmatch(r"[0-9a-f]{40}", ref):
-                unpinned.append(f"{name}:{action}@{ref}")
+            if ref.startswith("docker://"):
+                if "@sha256:" not in ref:
+                    unpinned.append(f"{name}:{ref}")
+                continue
+            action, sep, pin = ref.partition("@")
+            if not sep or not re.fullmatch(r"[0-9a-fA-F]{40}", pin):
+                unpinned.append(f"{name}:{ref}")
     if unpinned:
         report(
             "NOTE",
             "action-pinning",
-            f"{len(unpinned)} action ref(s) not pinned to a 40-char SHA "
+            f"{len(unpinned)} action ref(s) not pinned to a 40-char SHA or docker digest "
             f"(e.g. {unpinned[0]}) — see python-ci-github-actions for pinning policy",
         )
 
@@ -243,7 +337,9 @@ def check_misc(root: Path) -> None:
             "no SECURITY.md — no documented way to report a vulnerability",
         )
     pyproject = root / "pyproject.toml"
-    if pyproject.is_file() and re.search(r"^\s*exclude-newer\s*=", read(pyproject), re.MULTILINE):
+    if pyproject.is_file() and re.search(
+        r"^\s*exclude-newer\s*=", strip_comments(read(pyproject)), re.MULTILINE
+    ):
         report("PASS", "freshness-window", "[tool.uv] exclude-newer configured")
     else:
         report(
@@ -273,13 +369,10 @@ def gh_json(args: list[str], cwd: Path | None = None) -> tuple[int, dict | list 
         return 0, {}
 
 
-def check_github(root: Path) -> None:
+def check_github(root: Path) -> bool:
+    """Return True if GitHub checks could run, False if gh CLI is missing."""
     if shutil.which("gh") is None:
-        print(
-            "ERROR github-checks: gh CLI not found on PATH (needed for --github)",
-            file=sys.stderr,
-        )
-        raise SystemExit(2)
+        return False
     rc, view = gh_json(
         ["repo", "view", "--json", "nameWithOwner"], cwd=root
     )  # the audited root, not the shell cwd
@@ -290,15 +383,15 @@ def check_github(root: Path) -> None:
             "could not resolve the GitHub repo via `gh repo view` "
             "(not a GitHub remote, or gh unauthenticated) — skipping API checks",
         )
-        return
+        return True
     repo = str(view["nameWithOwner"])
-    if not REPO_SLUG_RE.fullmatch(repo):
+    if not is_valid_repo_slug(repo):
         report(
             "FAIL",
             "github-repo",
             f"unexpected repository identifier from `gh repo view`: {repo!r} — aborting API checks",
         )
-        return
+        return True
     rc, data = gh_json(["api", f"repos/{repo}"])
     sec = (data or {}).get("security_and_analysis") or {} if isinstance(data, dict) else {}
     for key, check in (
@@ -338,6 +431,7 @@ def check_github(root: Path) -> None:
             "gh-codeql-default",
             "could not query code-scanning setup (licensing/permissions)",
         )
+    return True
 
 
 def main() -> int:
@@ -364,8 +458,9 @@ def main() -> int:
     check_codeowners(root)
     check_workflows(root)
     check_misc(root)
+    gh_missing = False
     if args.github:
-        check_github(root)
+        gh_missing = not check_github(root)
 
     order = {"FAIL": 0, "WARN": 1, "NOTE": 2, "PASS": 3}
     for level, check, detail in sorted(results, key=lambda r: order[r[0]]):
@@ -376,6 +471,12 @@ def main() -> int:
         f"RESULT: {counts['FAIL']} fail, {counts['WARN']} warn, "
         f"{counts['NOTE']} note, {counts['PASS']} pass"
     )
+    if gh_missing:
+        print(
+            "ERROR github-checks: gh CLI not found on PATH (needed for --github)",
+            file=sys.stderr,
+        )
+        return 2
     return 1 if failing else 0
 
 

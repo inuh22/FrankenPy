@@ -32,8 +32,10 @@ py.extension_module('_core', ['src/_core.c', 'src/util.c'],
 # individual pure-Python files
 py.install_sources('mypkg/__init__.py', 'mypkg/api.py', subdir: 'mypkg')
 
-# a whole subtree (e.g. a package with data files), minus junk
-install_subdir('mypkg', install_dir: py.get_install_dir(), exclude_files: ['*.pyc'])
+# a whole subtree (e.g. a package with data files), minus bytecode cache dirs
+# Note: Meson's exclude_files takes literal relative paths (not globs like '*.pyc');
+# use exclude_directories for '__pycache__' or list exact filenames.
+install_subdir('mypkg', install_dir: py.get_install_dir(), exclude_directories: ['__pycache__'])
 
 # arbitrary data files
 install_data('mypkg/data/table.bin', install_dir: py.get_install_dir() / 'mypkg/data')
@@ -48,7 +50,7 @@ zlib    = dependency('zlib', required: false)    # optional
 cc      = meson.get_compiler('c')
 m_dep   = cc.find_library('m', required: false)  # bare library, no .pc file
 np_inc  = run_command(py, '-c', 'import numpy; print(numpy.get_include())',
-                      check: true).stdout().strip()
+                      check: true).stdout().strip()  # or dependency('numpy') on NumPy>=2.0 / Meson>=1.5 (cross-compile safe)
 ```
 
 ## Generated sources (Cython, protobuf, custom)
@@ -140,4 +142,4 @@ version, which the VCS-version fallback (SKILL step 5) reads when there is no
 `.git`.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/port-to-meson-python/reference/meson-cookbook.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-meson-python/reference/meson-cookbook.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): replaced invalid `exclude_files: ['*.pyc']` glob with `exclude_directories: ['__pycache__']`, noted cross-compile-safe `dependency('numpy')`, and appended this provenance footer. See [../../LICENSE](../../LICENSE), [../../../LICENSES/Apache-2.0.txt](../../../LICENSES/Apache-2.0.txt), [../../../NOTICE](../../../NOTICE), and [../../../SOURCES.md](../../../SOURCES.md)._

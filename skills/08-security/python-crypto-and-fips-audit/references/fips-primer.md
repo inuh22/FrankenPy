@@ -76,7 +76,7 @@ reasons, not weakness:
   fine; see `usedforsecurity`.)
 
 **Audit consequence:** a "non-approved crypto" finding on a FIPS host is *not* the
-same as a "weak crypto" finding — keep them in separate classes (SKILL step 8).
+same as a "weak crypto" finding — keep them in separate classes (see "Keep Three Finding Classes Strictly Distinct" in `SKILL.md`).
 Report ChaCha20-Poly1305 or X25519 as **strong but unapproved** (a compliance
 blocker on a FIPS host, a non-issue off one); report MD5-for-signatures or AES-ECB
 as **actually broken** (fix everywhere).
@@ -121,7 +121,7 @@ as **actually broken** (fix everywhere).
 A primitive can be on the approved list and still be broken *as used* — AES-ECB, RSA
 PKCS#1 v1.5 encryption, hand-rolled RSA/modexp, static IV/nonce, timing-unsafe
 comparison, weak key sizes, disabled TLS verification. These are **weak-crypto findings
-raised even on a FIPS host** — a separate class (SKILL step 8), not FIPS-140 violations.
+raised even on a FIPS host** — a separate class (see "Keep Three Finding Classes Strictly Distinct" in `SKILL.md`), not FIPS-140 violations.
 The full treatment (with greps and linters) is in [`weak-crypto.md`](weak-crypto.md).
 
 ## Minimum key sizes & curves (SP 800-131A Rev. 2)
@@ -190,4 +190,4 @@ ML-DSA/SLH-DSA. SP **800-131A** transitions/key sizes · **800-56A** key agreeme
 **800-90A** DRBG · **800-108** KBKDF · **800-132** PBKDF2 · **800-52** TLS config.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Copied verbatim from `tiran_agent-skills/skills/crypto-fips-audit/reference/fips-primer.md` (Apache-2.0, Copyright Christian Heimes; appended provenance footer). See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/crypto-fips-audit/reference/fips-primer.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated step cross-references to match FrankenPy `SKILL.md` sections and appended this provenance footer. See [LICENSES/Apache-2.0.txt](../../../../LICENSES/Apache-2.0.txt), [NOTICE](../../../../NOTICE), and [SOURCES.md](../../../../SOURCES.md)._

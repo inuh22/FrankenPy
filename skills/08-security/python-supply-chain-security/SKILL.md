@@ -100,8 +100,10 @@ built-in `audit` subcommand) against the exported pinned lockfile with a
 pinned tool version:
 
 ```bash
-uv export --format requirements-txt --no-emit-project -o /tmp/audit-req.txt
-uvx --from 'pip-audit==2.10.1' pip-audit -r /tmp/audit-req.txt --no-deps
+tmp_req="$(mktemp)"
+trap 'rm -f -- "$tmp_req"' EXIT
+uv export --locked --format requirements-txt --no-emit-project -o "$tmp_req"
+uvx --from 'pip-audit==2.10.1' pip-audit -r "$tmp_req" --no-deps
 ```
 
 *(Substitute the current verified `pip-audit` version on PyPI — never run
@@ -137,8 +139,10 @@ audits pip-audit's own ephemeral venv instead of your project!)*
 - **Repo SPDX SBOM:** `gh api "repos/{owner}/{repo}/dependency-graph/sbom" --jq .sbom > sbom.spdx.json`
 - **Build-time CycloneDX SBOM (pinned):**
   ```bash
-  uv export --format requirements-txt --no-emit-project -o /tmp/sbom-req.txt
-  uvx --from 'cyclonedx-bom==7.3.1' cyclonedx-py requirements /tmp/sbom-req.txt -o sbom.cdx.json
+  tmp_sbom="$(mktemp)"
+  trap 'rm -f -- "$tmp_sbom"' EXIT
+  uv export --locked --format requirements-txt --no-emit-project -o "$tmp_sbom"
+  uvx --from 'cyclonedx-bom==7.3.1' cyclonedx-py requirements "$tmp_sbom" -o sbom.cdx.json
   ```
 - **Honest limit of attestations (PEP 740 / SLSA):** Attestations prove *where*
   and *how* an artifact was built, not that the code is benign; consumers must

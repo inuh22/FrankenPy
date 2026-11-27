@@ -40,11 +40,14 @@ production structured logging/metrics/tracing in
 
 ## 2. Python Diagnostic Toolkit
 
-- **Interactive debugging:** `pytest --pdb`, `breakpoint()` (remember to remove
-  all `breakpoint()` calls before commit — Ruff `T100` catches strays).
+- **Interactive & live-process debugging:** `pytest --pdb`, `breakpoint()`
+  (remove all `breakpoint()` calls before commit — Ruff `T100` catches strays);
+  on **Python 3.14+**, attach safely to live processes with `python3 -m pdb -p <PID>`
+  (PEP 768) and inspect running asyncio task trees with `python3 -m asyncio ps <PID>`.
 - **Hangs & deadlocks:** Run with `python3 -X faulthandler` or register
-  `faulthandler.register(signal.SIGUSR1)` to dump all thread stack traces on
-  demand.
+  `faulthandler.register(signal.SIGUSR1)` (POSIX-only — guard with
+  `if hasattr(signal, "SIGUSR1"):` so Windows does not raise `AttributeError`)
+  to dump all thread stack traces on demand.
 - **Asyncio stalls:** Run with `PYTHONASYNCIODEBUG=1` to flag unawaited
   coroutines and callbacks blocking the event loop > 100 ms; inspect live tasks
   via `asyncio.all_tasks()`.
@@ -58,10 +61,10 @@ or PII to stdout, stderr, or log files during debugging. Check **presence
 only**:
 
 ```bash
-# Safe presence-only check (never prints secret values)
+# Safe presence-only check (never prints secret values; works under `set -u`)
 printf 'APP_SECRET=%s DB_URL=%s\n' \
-  "${APP_SECRET:+SET}${APP_SECRET:-UNSET}" \
-  "${DATABASE_URL:+SET}${DATABASE_URL:-UNSET}"
+  "$([ -n "${APP_SECRET:-}" ] && printf SET || printf UNSET)" \
+  "$([ -n "${DATABASE_URL:-}" ] && printf SET || printf UNSET)"
 ```
 
 Never leave `DEBUG = True`, `pdb`, verbose trace dumps, or unauthenticated

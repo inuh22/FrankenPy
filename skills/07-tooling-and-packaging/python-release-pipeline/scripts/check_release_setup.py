@@ -2,7 +2,9 @@
 # Adapted from paldom_python-skills/skills/python-release/scripts/check_release_setup.py
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Paldom (see ../../../../LICENSES/MIT.txt and ../../../../NOTICE)
-# FrankenPy modifications: Reset findings per main() call and standardized FrankenPy MIT header.
+# FrankenPy modifications: Reset findings per main() call, standardized FrankenPy MIT header,
+# comment/block-scalar-aware YAML parsing, uppercase SHA & docker:// digest enforcement,
+# scoped on: trigger checks, OIDC id-token: write job-isolation audit, and removeprefix("v").
 """Read-only audit of a Python package repo's release setup.
 
 Checks the failure modes that break automated releases:
@@ -37,11 +39,17 @@ except ModuleNotFoundError:  # Python < 3.11
     print("ERROR python-version -: needs Python 3.11+ (tomllib)", file=sys.stderr)
     sys.exit(2)
 
-SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
-VERSION_PREFIX_RE = re.compile(r"^v?(\d+(?:\.\d+)*)")
-USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*([^\s#]+)", re.MULTILINE)
+SHA40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+DOCKER_DIGEST_RE = re.compile(r"@sha256:[0-9a-fA-F]{64}$")
+VERSION_PREFIX_RE = re.compile(
+    r"^v?(\d+(?:\.\d+)*)(?:[-._]?(a|alpha|b|beta|rc)(\d*))?(?:[-._]?post(\d*))?(?:[-._]?dev(\d*))?$",
+    re.IGNORECASE,
+)
+USES_LINE_RE = re.compile(r"^(?:-\s+)?uses:\s*(['\"]?)([^'\"#\s]+)\1\s*$")
+BLOCK_SCALAR_RE = re.compile(r"(?::|\-)\s*[|>][+-]?\d*$")
 TOKEN_HINTS = ("PYPI_API_TOKEN", "UV_PUBLISH_TOKEN", "TWINE_PASSWORD", "TWINE_USERNAME")
 PUBLISH_HINTS = ("pypi", "uv publish", "twine upload")
+_PRE_RANK = {"a": 1, "alpha": 1, "b": 2, "beta": 2, "rc": 3}
 
 findings: list[tuple[str, str, str, str]] = []  # (level, check, path, msg)
 
@@ -57,10 +65,28 @@ def normalize(name: str) -> str:
 
 def release_tuple(version: str) -> tuple[int, ...] | None:
     """Numeric release segment of a version/tag ('v1.2.3rc1' -> (1, 2, 3))."""
-    m = VERSION_PREFIX_RE.match(version.strip())
+    m = re.match(r"^v?(\d+(?:\.\d+)*)", version.strip())
     if not m:
         return None
     return tuple(int(p) for p in m.group(1).split("."))
+
+
+def version_sort_key(version: str) -> tuple[tuple[int, ...], int, int, int, str] | None:
+    """PEP 440-aligned ordering key so final releases sort above prereleases (1.2.3 > 1.2.3rc1)."""
+    rel = release_tuple(version)
+    if rel is None:
+        return None
+    m = VERSION_PREFIX_RE.match(version.strip())
+    if not m:
+        return (rel, 1, 0, 0, version)
+    pre_kind, pre_num, post_num, dev_num = m.group(2), m.group(3), m.group(4), m.group(5)
+    if dev_num is not None:
+        return (rel, -1, 0, int(dev_num or 0), version)
+    if pre_kind is not None:
+        return (rel, 0, _PRE_RANK.get(pre_kind.lower(), 0), int(pre_num or 0), version)
+    if post_num is not None:
+        return (rel, 2, 0, int(post_num or 0), version)
+    return (rel, 1, 0, 0, version)
 
 
 def load_toml(path: Path) -> dict | None:
@@ -147,16 +173,17 @@ def check_tags(repo: Path, version: str | None, dynamic: bool) -> None:
             "INFO", "git-tags", str(repo), "not a git repo or git unavailable — skipping tag checks"
         )
         return
-    tagged = [(release_tuple(t), t) for t in out.split() if release_tuple(t)]
+    tagged = [(k, t) for t in out.split() if (k := version_sort_key(t)) is not None]
     if not tagged:
         add("INFO", "git-tags", str(repo), "no version-shaped tags yet (first release pending)")
         return
-    latest_tuple, latest_tag = max(tagged)
+    latest_key, latest_tag = max(tagged, key=lambda item: item[0])
+    latest_tuple = latest_key[0]
     if dynamic or version is None:
         add("OK", "git-tags", str(repo), f"latest version tag {latest_tag}")
         return
     current = release_tuple(version)
-    if current == latest_tuple and version.strip().lstrip("v") != latest_tag.strip().lstrip("v"):
+    if current == latest_tuple and version.strip().removeprefix("v") != latest_tag.strip().removeprefix("v"):
         add(
             "WARN",
             "tag-sync",
@@ -188,6 +215,67 @@ def check_tags(repo: Path, version: str | None, dynamic: bool) -> None:
         )
 
 
+def _strip_yaml_comment(line: str) -> str:
+    """Strip YAML `#` comments outside quotes."""
+    in_single = False
+    in_double = False
+    escaped = False
+    for idx, ch in enumerate(line):
+        if in_double:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_double = False
+        elif in_single:
+            if ch == "'":
+                in_single = False
+        else:
+            if ch == "'":
+                in_single = True
+            elif ch == '"':
+                in_double = True
+            elif ch == "#" and (idx == 0 or line[idx - 1].isspace()):
+                return line[:idx].rstrip()
+    return line.rstrip()
+
+
+def _iter_yaml_code_lines(text: str) -> list[tuple[int, str]]:
+    """Return `(indent, stripped)` for structural YAML lines, skipping comments & block scalars."""
+    code_lines: list[tuple[int, str]] = []
+    block_indent: int | None = None
+    for raw in text.splitlines():
+        expanded = raw.expandtabs(2)
+        stripped_raw = expanded.lstrip(" ")
+        if not stripped_raw:
+            continue
+        indent = len(expanded) - len(stripped_raw)
+        if block_indent is not None:
+            if indent > block_indent:
+                continue
+            block_indent = None
+        if stripped_raw.startswith("#"):
+            continue
+        cleaned = _strip_yaml_comment(expanded).lstrip(" ")
+        if not cleaned:
+            continue
+        code_lines.append((indent, cleaned))
+        if BLOCK_SCALAR_RE.search(cleaned):
+            block_indent = indent
+    return code_lines
+
+
+def _strip_all_comments(text: str) -> str:
+    """Strip YAML/shell `#` comments while retaining `run:` command bodies."""
+    return "\n".join(
+        cleaned
+        for raw in text.splitlines()
+        if not raw.lstrip().startswith("#")
+        and (cleaned := _strip_yaml_comment(raw))
+    )
+
+
 def workflow_files(repo: Path) -> list[Path]:
     wf_dir = repo / ".github" / "workflows"
     if not wf_dir.is_dir():
@@ -212,9 +300,10 @@ def check_workflows(repo: Path) -> None:
         except OSError as exc:
             add("WARN", "workflow-read", str(wf), f"cannot read: {exc}")
             continue
-        low = text.lower()
+        uncommented = _strip_all_comments(text)
+        low = uncommented.lower()
         for hint in TOKEN_HINTS:
-            if hint in text:
+            if hint in uncommented:
                 add(
                     "WARN",
                     "legacy-token",
@@ -224,7 +313,7 @@ def check_workflows(repo: Path) -> None:
         if not any(h in low for h in PUBLISH_HINTS):
             continue
         publish_found = True
-        check_publish_workflow(wf, text, low)
+        check_publish_workflow(wf, text, uncommented)
     if not publish_found:
         add(
             "WARN",
@@ -234,18 +323,136 @@ def check_workflows(repo: Path) -> None:
         )
 
 
-def check_publish_workflow(wf: Path, text: str, low: str) -> None:
+def _perm_has(val: str, key: str, level: str) -> bool:
+    return bool(re.search(rf"\b{re.escape(key)}\s*:\s*['\"]?{re.escape(level)}['\"]?\b", val))
+
+
+def check_publish_workflow(wf: Path, text: str, uncommented: str) -> None:
     rel = str(wf)
-    # Heuristic checks: line-oriented regexes, not a YAML parse. Good enough to
-    # catch the standard misconfigurations; a hand-obfuscated workflow can fool them.
-    if "pull_request_target" in low:
+    code_lines = _iter_yaml_code_lines(text)
+
+    # 1. Inspect top-level sections (`on:`, `permissions:`, `jobs:`) structurally.
+    dangerous_trigger = False
+    has_tag_or_release_trigger = False
+    has_workflow_call = False
+    top_id_token_write = False
+    has_contents_write = False
+    has_environment = False
+
+    # Per-job tracking for OIDC isolation and permissions.
+    jobs_info: dict[str, dict[str, bool]] = {}
+    section: str | None = None
+    on_child_indent: int | None = None
+    in_top_permissions = False
+    job_indent: int | None = None
+    current_job: str | None = None
+    job_perm_indent: int | None = None
+
+    for indent, line in code_lines:
+        if indent == 0:
+            section = None
+            on_child_indent = None
+            in_top_permissions = False
+            job_indent = None
+            current_job = None
+            job_perm_indent = None
+
+            m_on = re.match(r"^['\"]?on['\"]?\s*:(.*)$", line)
+            if m_on:
+                section = "on"
+                rest = m_on.group(1).strip()
+                if rest:
+                    if re.search(r"\bpull_request_target\b", rest, re.IGNORECASE):
+                        dangerous_trigger = True
+                    if re.search(r"\brelease\b|\btags\s*:", rest, re.IGNORECASE):
+                        has_tag_or_release_trigger = True
+                    if re.search(r"\bworkflow_call\b", rest, re.IGNORECASE):
+                        has_workflow_call = True
+                continue
+
+            m_perm = re.match(r"^permissions\s*:(.*)$", line)
+            if m_perm:
+                section = "permissions"
+                in_top_permissions = True
+                rest = m_perm.group(1).strip()
+                if rest == "write-all" or _perm_has(rest, "id-token", "write"):
+                    top_id_token_write = True
+                if rest == "write-all" or _perm_has(rest, "contents", "write"):
+                    has_contents_write = True
+                continue
+
+            if re.match(r"^jobs\s*:", line):
+                section = "jobs"
+                continue
+            continue
+
+        if section == "on":
+            if on_child_indent is None:
+                on_child_indent = indent
+            if indent == on_child_indent:
+                if re.match(r"^(?:-\s+)?['\"]?pull_request_target['\"]?(?:\s*:|$)", line, re.IGNORECASE):
+                    dangerous_trigger = True
+                if re.match(r"^(?:-\s+)?['\"]?release['\"]?(?:\s*:|$)", line, re.IGNORECASE):
+                    has_tag_or_release_trigger = True
+                if re.match(r"^(?:-\s+)?['\"]?workflow_call['\"]?(?:\s*:|$)", line, re.IGNORECASE):
+                    has_workflow_call = True
+            if re.match(r"^tags\s*:", line):
+                has_tag_or_release_trigger = True
+            continue
+
+        if section == "permissions" and in_top_permissions:
+            if _perm_has(line, "id-token", "write"):
+                top_id_token_write = True
+            if _perm_has(line, "contents", "write"):
+                has_contents_write = True
+            continue
+
+        if section == "jobs":
+            if job_indent is None:
+                job_indent = indent
+            if indent == job_indent:
+                m_job = re.match(r"^([A-Za-z0-9_-]+)\s*:", line)
+                current_job = m_job.group(1) if m_job else None
+                job_perm_indent = None
+                if current_job:
+                    jobs_info.setdefault(
+                        current_job,
+                        {"id_token_write": False, "checkout": False},
+                    )
+                continue
+            if current_job is None:
+                continue
+            if job_perm_indent is not None and indent <= job_perm_indent:
+                job_perm_indent = None
+            m_jperm = re.match(r"^permissions\s*:(.*)$", line)
+            if m_jperm:
+                job_perm_indent = indent
+                rest = m_jperm.group(1).strip()
+                if rest == "write-all" or _perm_has(rest, "id-token", "write"):
+                    jobs_info[current_job]["id_token_write"] = True
+                if rest == "write-all" or _perm_has(rest, "contents", "write"):
+                    has_contents_write = True
+                continue
+            if job_perm_indent is not None and indent > job_perm_indent:
+                if _perm_has(line, "id-token", "write"):
+                    jobs_info[current_job]["id_token_write"] = True
+                if _perm_has(line, "contents", "write"):
+                    has_contents_write = True
+                continue
+            if re.match(r"^environment\s*:", line):
+                has_environment = True
+            m_uses = USES_LINE_RE.match(line)
+            if m_uses and m_uses.group(2).startswith("actions/checkout"):
+                jobs_info[current_job]["checkout"] = True
+
+    if dangerous_trigger:
         add(
             "ERROR",
             "dangerous-trigger",
             rel,
             "publish-related workflow triggered by pull_request_target — a fork PR can run with secrets/OIDC access",
         )
-    if re.search(r"^\s*tags:", text, re.MULTILINE) or "release:" in text:
+    if has_tag_or_release_trigger:
         add("OK", "tag-trigger", rel, "tag/release-triggered")
     else:
         add(
@@ -254,16 +461,35 @@ def check_publish_workflow(wf: Path, text: str, low: str) -> None:
             rel,
             "no tag trigger found — packages should publish on explicit version tags, not every push",
         )
-    if re.search(r"^\s*id-token:\s*write", text, re.MULTILINE):
+
+    any_job_id_token = any(info["id_token_write"] for info in jobs_info.values())
+    if top_id_token_write or any_job_id_token:
         add("OK", "id-token", rel, "id-token: write present (OIDC)")
-    elif not any(hint in text for hint in TOKEN_HINTS):
+    elif not any(hint in uncommented for hint in TOKEN_HINTS):
         add(
             "ERROR",
             "id-token",
             rel,
             "no `id-token: write` and no token secret — trusted publishing will fail to authenticate",
         )
-    if re.search(r"^\s*environment:", text, re.MULTILINE):
+
+    if top_id_token_write:
+        add(
+            "WARN",
+            "oidc-isolation",
+            rel,
+            "`id-token: write` is set at workflow top-level permissions — scope it strictly to an isolated publish job",
+        )
+    for job_name, info in jobs_info.items():
+        if info["id_token_write"] and info["checkout"]:
+            add(
+                "WARN",
+                "oidc-isolation",
+                rel,
+                f"job `{job_name}` combines `id-token: write` with `actions/checkout` — isolate OIDC publishing in a no-checkout job",
+            )
+
+    if has_environment:
         add("OK", "environment", rel, "gated environment present")
     else:
         add(
@@ -272,22 +498,36 @@ def check_publish_workflow(wf: Path, text: str, low: str) -> None:
             rel,
             "no `environment:` on the publish job — no human approval gate, and the PyPI publisher entry cannot pin one",
         )
-    if re.search(r"^\s*workflow_call:", text, re.MULTILINE):
+    if has_workflow_call:
         add(
             "WARN",
             "workflow-call",
             rel,
             "publish logic behind workflow_call — PyPI validates the CALLING workflow's filename; exact-match may fail",
         )
-    if re.search(r"^\s*contents:\s*write", text, re.MULTILINE):
+    if has_contents_write:
         add(
             "WARN",
             "contents-write",
             rel,
             "contents: write in a publishing workflow — publishing needs none; keep tag-writing jobs in a separate workflow",
         )
-    for ref in USES_RE.findall(text):
-        if ref.startswith(("./", "docker://")):
+
+    for _, line in code_lines:
+        m_uses = USES_LINE_RE.match(line)
+        if not m_uses:
+            continue
+        ref = m_uses.group(2)
+        if ref.startswith("./"):
+            continue
+        if ref.startswith("docker://"):
+            if not DOCKER_DIGEST_RE.search(ref):
+                add(
+                    "WARN",
+                    "unpinned-action",
+                    rel,
+                    f"`{ref}` docker action is not pinned to an `@sha256:` digest",
+                )
             continue
         _, _, pin = ref.partition("@")
         if not pin:

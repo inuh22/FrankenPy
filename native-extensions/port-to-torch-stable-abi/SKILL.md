@@ -107,6 +107,8 @@ it up** (per [`../../GUARDRAILS.md`](../../GUARDRAILS.md) → *Footprint*). Once
 #   Fedora: sudo dnf install clang-devel llvm-devel ninja-build
 #   Ubuntu: sudo apt install libclang-19-dev libclang-cpp19-dev llvm-19-dev ninja-build
 git clone https://github.com/TorchedHat/pytorch-stable-abi-transform
+# Pin to a reviewed release tag or commit SHA before building:
+git -C pytorch-stable-abi-transform checkout <verified-tag-or-commit-sha>
 cmake -GNinja -B build -S pytorch-stable-abi-transform && cmake --build build
 ./build/stable-abi-transform --init-config > .stable-abi.yaml   # set pytorch_root / project_root
 ```
@@ -146,7 +148,9 @@ line (e.g. `torch_from_blob: TORCH_VERSION_2_11_0`); a symbol *not* listed there
 was available before 2.10. Grep it for every shim your code calls and take the
 **max** version as your floor. Check the copy that ships with your installed Torch
 (`python -c 'import torch,os; print(os.path.join(os.path.dirname(torch.__file__), "csrc/stable/c/shim_function_versions.txt"))'`)
-so it matches the headers you build against, not just `main`.
+if present (note: some binary wheels omit non-header source files — if absent
+locally, consult the exact upstream PyTorch release tag matching your floor Torch
+rather than `main`).
 
 **The shim table does not cover the C++ `torch::stable::` op wrappers.**
 `shim_function_versions.txt` lists only **C shim symbols** (`aoti_torch_*`,
@@ -433,10 +437,17 @@ The stable C++ surface is forward-kernels only (torchvision is the reference):
 
 If the inventory found `py::class_`/`torch::class_`, pick one:
 
-1. **Opaque handle-in-a-tensor** (torchcodec) — heap-allocate the object, launder
-   its pointer through a 1-element int64 CPU tensor via
-   `torch::stable::from_blob(ptr, {1}, {1}, cpu, kLong, deleter)`; the deleter
-   owns it. All-stable, `torch.compile`-safe.
+1. **Opaque handle token in a tensor (safe indirection)** — allocate the C++
+   object in an internal mutex-guarded handle registry (mapping an opaque
+   monotonic `int64_t` token to `std::unique_ptr<MyObj>`), store that `int64_t`
+   token in a 1-element `int64_t` CPU buffer wrapped by
+   `torch::stable::from_blob(token_buf, {1}, {1}, torch::stable::Device(torch::headeronly::DeviceType::CPU), torch::headeronly::ScalarType::Long, deleter)`
+   (Torch ≥ 2.11 for deleter), and have the deleter erase the registry entry and
+   `delete token_buf`. Never store a raw C++ pointer directly inside a
+   Python-accessible `int64` tensor (forged or mutated tensor values would become
+   arbitrary pointer dereferences / memory corruption); validate the token via
+   the registry on every op call (or use `PyCapsule` / nanobind instead).
+   All-stable, `torch.compile`-safe.
 2. **Small pybind11 section** in the *same* `.so` (kvcached keeps `PageAllocator`).
    Only tensor ops go stable; pass an int64 handle across. Needs the step-4
    workaround; **caps abi3** (step 17).
@@ -509,8 +520,10 @@ the Torch stable ABI collapses the *Torch-version* axis; abi3 collapses the
 2. **Exported C++ classes** not yet on the handle pattern → the main blocker.
 3. **If ops-only / handle-only → mostly a build-flag change:** `py_limited_api=True`
    on the extension; derive the tag from
-   `torch.utils.cpp_extension.min_supported_cpython`
-   (`{"bdist_wheel": {"py_limited_api": f"cp{maj}{min}"}}`) and set
+   `torch.utils.cpp_extension.min_supported_cpython` — note it is a hex CPython
+   version string such as `"0x030A0000"`, so parse `(v >> 24, (v >> 16) & 0xFF)`
+   from `int(min_supported_cpython, 16)` to build
+   `{"bdist_wheel": {"py_limited_api": f"cp{maj}{min}"}}` — and set
    `python_requires`. Use the real-CPython init (step 14) or the `load_library`
    model (which sidesteps the CPython ABI entirely — a valid alternative).
    **Disable abi3 on free-threaded builds before CPython 3.15** (gate on
@@ -525,4 +538,4 @@ the Torch stable ABI collapses the *Torch-version* axis; abi3 collapses the
    Torch-stable ≠ abi3 — see the `abi3?` column in `reference/ports.md`.
 
 ---
-_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-torch-stable-abi/SKILL.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative paths for `native-extensions/` layout (`../../GUARDRAILS.md` and FrankenPy skill links) and appended this provenance footer. See [../LICENSE](../LICENSE), [../../LICENSES/Apache-2.0.txt](../../LICENSES/Apache-2.0.txt), [../../NOTICE](../../NOTICE), and [../../SOURCES.md](../../SOURCES.md)._
+_SPDX-License-Identifier: Apache-2.0 — Provenance: Adapted from `tiran_agent-skills/skills/port-to-torch-stable-abi/SKILL.md` (Apache-2.0, Copyright Christian Heimes). FrankenPy modifications (Apache-2.0 §4(b)): updated relative paths for `native-extensions/` layout (`../../GUARDRAILS.md` and FrankenPy skill links), added commit-pinning note for `pytorch-stable-abi-transform` and wheel-packaging caveat for `shim_function_versions.txt`, replaced raw-pointer handle-in-tensor pattern with a validated opaque-token handle registry using `torch::stable::Device` and `torch::headeronly::ScalarType::Long`, clarified hex-string parsing of `torch.utils.cpp_extension.min_supported_cpython`, and appended this provenance footer. See [../LICENSE](../LICENSE), [../../LICENSES/Apache-2.0.txt](../../LICENSES/Apache-2.0.txt), [../../NOTICE](../../NOTICE), and [../../SOURCES.md](../../SOURCES.md)._

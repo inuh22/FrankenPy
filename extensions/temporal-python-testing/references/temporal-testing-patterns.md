@@ -6,7 +6,7 @@
 
 ## 2. Error Injection & Retry Testing
 
-Pass lightweight async fake activities into `Worker(..., activities=[failing_then_ok_activity])` to verify retry policies (`RetryPolicy(maximum_attempts=3)`), non-retryable `ApplicationError(..., non_retryable=True)`, and saga compensation branches deterministically without hitting live services.
+Pass lightweight async fake activities decorated with `@activity.defn(name="<original_activity_name>")` (so Temporal dispatches by the real activity name rather than the fake function's `__name__`) into `Worker(..., activities=[failing_then_ok_activity])` to verify retry policies (`RetryPolicy(maximum_attempts=3)`), non-retryable `ApplicationError(..., non_retryable=True)`, and saga compensation branches deterministically without hitting live services.
 
 ## 3. Deterministic Replay Testing in CI
 
@@ -29,5 +29,6 @@ Always strip customer PII, tokens, and credentials from exported production hist
 ```toml
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 ```
