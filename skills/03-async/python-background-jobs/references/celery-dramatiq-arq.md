@@ -16,6 +16,7 @@ celery_app.conf.update(
     # Reliability: ack only after task completes; re-queue if worker dies
     task_acks_late=True,
     task_reject_on_worker_lost=True,
+    task_ignore_result=True,  # avoid unbounded result-backend growth when callers do not poll results
     worker_prefetch_multiplier=1,
     broker_transport_options={"visibility_timeout": 3600},
     # Bounds: prevent runaway tasks from starving workers
@@ -24,8 +25,16 @@ celery_app.conf.update(
     timezone="UTC",
     enable_utc=True,
 )
+```
 
+> **Redis `visibility_timeout` + `eta`/`countdown` caveat:** On Redis brokers,
+> Celery's `visibility_timeout` (default `3600` s) MUST exceed the longest
+> `countdown`/`eta` delay you schedule — otherwise Redis treats the waiting task
+> as unacknowledged and redelivers duplicates every `visibility_timeout` seconds.
+> For long-delayed jobs (> 1 hour), store a `run_at` timestamp in PostgreSQL and
+> dispatch via a periodic scheduler (`beat` / cron) instead of long Redis `eta`s.
 
+```python
 def utc_now() -> datetime:
     return datetime.now(UTC)
 ```

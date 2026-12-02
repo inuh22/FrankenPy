@@ -115,40 +115,228 @@ def safe_fetch_json(
 
 For high-security environments vulnerable to DNS rebinding (TOCTOU between `getaddrinfo` and connect), pair the check with an egress proxy (Envoy/Squid) or a custom `httpcore` network backend that connects directly to the validated IP while preserving TLS SNI and the `Host` header.
 
-## Open-Redirect Hardening (CWE-601)
+### Async SSRF Defense (`asyncio` / FastAPI `httpx.AsyncClient`)
 
-`urlparse(target).netloc == ""` alone is **not** sufficient: `"/\\evil.com"` and `"///evil.com"` both parse with empty `scheme` and `netloc`, yet browsers normalize them into external redirects.
+Inside `async def` FastAPI/Starlette routes, never call blocking `socket.getaddrinfo()` or sync `httpx.Client` directly on the event loop. Either offload `safe_fetch_json` via `await anyio.to_thread.run_sync(...)` or resolve DNS asynchronously via `loop.getaddrinfo(...)` and stream with `httpx.AsyncClient`:
 
 ```python
+import asyncio
+import json
+import socket
+from typing import Any
 from urllib.parse import urlparse
 
-def sanitize_redirect_path(target: str | None, fallback: str = "/") -> str:
-    if not target:
-        return fallback
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in target) or "\\" in target:
-        return fallback
-    candidate = target.strip()
-    if not candidate.startswith("/") or candidate.startswith("//"):
-        return fallback
-    parsed = urlparse(candidate)
-    if parsed.scheme or parsed.netloc:
-        return fallback
-    return candidate
+import httpx
+
+
+async def async_validate_outbound_url(
+    url: str,
+    allowed_hosts: frozenset[str] | None = None,
+) -> tuple[str, list[str]]:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("Only https URLs with a valid hostname are permitted")
+    if parsed.username or parsed.password:
+        raise ValueError("Userinfo in URL is not permitted")
+    port = 443 if parsed.port is None else parsed.port
+    if port not in ALLOWED_PORTS:
+        raise ValueError(f"Port {port} is not allowed")
+    host = parsed.hostname.lower().rstrip(".")
+    if allowed_hosts is not None and host not in allowed_hosts:
+        raise ValueError(f"Host {host!r} not in allowlist")
+    loop = asyncio.get_running_loop()
+    infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    resolved_ips = sorted({_assert_global_ip(info[4][0]) for info in infos})
+    if not resolved_ips:
+        raise ValueError("DNS resolution returned no addresses")
+    return host, resolved_ips
+
+
+async def async_safe_fetch_json(
+    url: str,
+    allowed_hosts: frozenset[str],
+    *,
+    client: httpx.AsyncClient | None = None,
+    max_bytes: int = MAX_RESPONSE_BYTES,
+) -> Any:
+    """Async SSRF-hardened JSON fetch; caller-supplied clients MUST use trust_env=False."""
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError("max_bytes must be a positive integer")
+    if client is not None and getattr(client, "follow_redirects", False):
+        raise ValueError("Passed httpx.AsyncClient must set follow_redirects=False")
+    await async_validate_outbound_url(url, allowed_hosts=allowed_hosts)
+    buf = bytearray()
+    owns_client = client is None
+    timeout = httpx.Timeout(5.0, connect=2.0)
+    active_client = client or httpx.AsyncClient(
+        follow_redirects=False,
+        trust_env=False,
+        timeout=timeout,
+    )
+    try:
+        async with active_client.stream(
+            "GET",
+            url,
+            headers={"Accept-Encoding": "identity"},
+            follow_redirects=False,
+            timeout=timeout,
+        ) as resp:
+            if not (200 <= resp.status_code < 300):
+                resp.raise_for_status()
+                raise ValueError(f"Unexpected HTTP status: {resp.status_code}")
+            content_encoding = (resp.headers.get("Content-Encoding") or "").strip().lower()
+            if content_encoding and content_encoding != "identity":
+                raise ValueError(f"Unsupported Content-Encoding: {content_encoding!r}")
+            raw_content_length = resp.headers.get("Content-Length")
+            if raw_content_length is not None:
+                try:
+                    declared_size = int(raw_content_length.strip())
+                except ValueError as exc:
+                    raise ValueError("Invalid Content-Length header") from exc
+                if declared_size < 0 or declared_size > max_bytes:
+                    raise ValueError(f"Upstream response exceeds {max_bytes} byte limit")
+            try:
+                async for chunk in resp.aiter_raw(chunk_size=CHUNK_SIZE):
+                    if len(buf) + len(chunk) > max_bytes:
+                        raise ValueError(f"Upstream response exceeds {max_bytes} byte limit")
+                    buf.extend(chunk)
+            except Exception:
+                buf.clear()
+                raise
+    finally:
+        if owns_client:
+            await active_client.aclose()
+    return json.loads(buf)
 ```
 
-## Baseline Security Headers Middleware
+## Open-Redirect Hardening (CWE-601)
 
-Set these headers on every HTTP response (and tune CSP to your frontend):
+`urlsplit(target).netloc == ""` alone is **not** sufficient: `"/\\evil.com"` and `"///evil.com"` both parse with empty `scheme` and `netloc`, yet browsers normalize them into external redirects. Keep a single validation predicate (`is_safe_relative_redirect`) and return a safe fallback path when invalid:
 
-- `Strict-Transport-Security: max-age=63072000; includeSubDomains` (HTTPS only)
-- `X-Content-Type-Options: nosniff`
-- `X-Frame-Options: DENY`
-- `Referrer-Policy: strict-origin-when-cross-origin`
-- `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` (strict default for JSON APIs)
-- `Permissions-Policy: geolocation=(), microphone=(), camera=()`
-- `Cache-Control: no-store` on authenticated/sensitive responses
+```python
+from urllib.parse import urlsplit
 
-## CORS Hardening
+
+def is_safe_relative_redirect(target: str) -> bool:
+    if not target or "\\" in target or any(ord(ch) < 32 or ord(ch) == 127 for ch in target):
+        return False
+    if not target.startswith("/") or target.startswith("//"):
+        return False
+    parsed = urlsplit(target)
+    return parsed.scheme == "" and parsed.netloc == ""
+
+
+def sanitize_redirect_path(target: str | None, fallback: str = "/") -> str:
+    if not target or any(ord(ch) < 32 or ord(ch) == 127 for ch in target):
+        return fallback
+    candidate = target.strip()
+    return candidate if is_safe_relative_redirect(candidate) else fallback
+```
+
+## Baseline Security Headers & Pure ASGI Middleware
+
+Choose the CSP profile that matches the response type:
+- **Pure JSON APIs:** `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`
+- **Server-rendered HTML / HTMX / SPA shells:** Use a per-request nonce (`default-src 'self'; script-src 'self' 'nonce-<random>'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`) — on Django 6.0+, use built-in `ContentSecurityPolicyMiddleware` + `SECURE_CSP` (on Django 5.2 LTS, use `django-csp`).
+- Set `Strict-Transport-Security: max-age=63072000; includeSubDomains` (HTTPS only), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: geolocation=(), microphone=(), camera=()`, and `Cache-Control: no-store` on authenticated/sensitive responses.
+
+```python
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+Scope = dict[str, Any]
+Message = dict[str, Any]
+Receive = Callable[[], Awaitable[Message]]
+Send = Callable[[Message], Awaitable[None]]
+ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
+
+DEFAULT_API_SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
+    (b"strict-transport-security", b"max-age=63072000; includeSubDomains"),
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    (b"referrer-policy", b"strict-origin-when-cross-origin"),
+    (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'"),
+    (b"permissions-policy", b"geolocation=(), microphone=(), camera=()"),
+)
+
+
+class SecurityHeadersMiddleware:
+    """Pure ASGI security-headers wrapper (no BaseHTTPMiddleware streaming overhead)."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        headers: tuple[tuple[bytes, bytes], ...] = DEFAULT_API_SECURITY_HEADERS,
+    ) -> None:
+        self.app = app
+        self.headers = headers
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                existing = list(message.get("headers", ()))
+                present = {name.lower() for name, _ in existing}
+                for name, value in self.headers:
+                    if name not in present:
+                        existing.append((name, value))
+                message = {**message, "headers": existing}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+```
+
+For pure ASGI request body-size capping (`MaxBodySizeMiddleware`), see
+[`fastapi-expert`](../../../02-architecture/fastapi-expert/references/lifespan-dependencies-and-middleware.md).
+For inbound webhook HMAC-SHA256 verification with replay protection, see
+[`python-web-cryptography`](../../python-web-cryptography/SKILL.md).
+
+## CORS & Multi-Worker Redis Rate Limiting (FastAPI)
 
 - **Never** combine `allow_origins=["*"]` with `allow_credentials=True` (and never blindly reflect `Origin` into `Access-Control-Allow-Origin`).
-- Specify explicit trusted origins, methods, and headers from environment configuration.
+- Register `CORSMiddleware` **after** inner middleware (Starlette LIFO ordering) so preflight and error responses still receive CORS headers.
+- Back `slowapi` with Redis in multi-worker production so limits apply across all workers:
+
+```python
+import os
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+from slowapi.util import get_remote_address
+
+
+def create_app(*, redis_url: str, cors_allowed_origins: str) -> FastAPI:
+    """Build app lazily from validated settings (never read os.environ at import time)."""
+    app = FastAPI()
+    limiter = Limiter(
+        key_func=get_remote_address,
+        storage_uri=redis_url,
+        default_limits=["120/minute"],
+    )
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+    # SlowAPIMiddleware is required for default_limits to apply to undecorated routes.
+    app.add_middleware(SlowAPIMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware)
+    origins = [origin.strip() for origin in cors_allowed_origins.split(",") if origin.strip()]
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
+    )
+
+    @app.post("/api/v1/auth/login")
+    @limiter.limit("10/minute")
+    async def login(request: Request) -> dict[str, str]:
+        return {"status": "ok"}
+
+    return app
+```

@@ -1,6 +1,6 @@
 ---
 name: python-auth-and-access-control
-description: Hardened Python authentication, password security, JWT, OAuth2/OIDC, session management, and authorization (RBAC/ABAC/ownership) aligned with OWASP ASVS 5.0.0 (V6-V10), NIST SP 800-63B-4 (July 2025), and IETF RFC 9700 (Jan 2025). Covers Argon2id vs FIPS PBKDF2 password hashing, PyJWT algorithm/claim validation, OAuth2 Authorization Code + PKCE + BFF cookies, refresh-token rotation with reuse detection, session regeneration, constant-time API key checks, and transaction-time authorization revalidation. Use when implementing or reviewing auth flows, tokens, sessions, or access control in Python.
+description: Hardened Python authentication, password security, JWT, OAuth2/OIDC, session management, CSRF protection, and authorization (RBAC/ABAC/ownership) aligned with OWASP ASVS 5.0.0 (V3, V6-V10), NIST SP 800-63B-4 (July 2025), and IETF RFC 9700 (Jan 2025). Covers Argon2id vs FIPS PBKDF2 password hashing, PyJWT algorithm/claim validation, OAuth2 Authorization Code + PKCE + BFF cookies, refresh-token rotation with reuse detection, session regeneration, CSRF defense (Fetch Metadata + Synchronizer/Double-Submit tokens), constant-time API key checks, and transaction-time authorization revalidation. Use when implementing or reviewing auth flows, tokens, sessions, CSRF, or access control in Python.
 metadata:
   category: 08-security
   python_baseline: ">=3.11"
@@ -26,8 +26,10 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) for shared operating rul
   [`python-api-security`](../python-api-security/SKILL.md).
 - **Secret storage, `pydantic-settings`, or CI OIDC federation** — see
   [`python-secrets-and-config-security`](../python-secrets-and-config-security/SKILL.md).
+- **Applied web encryption, signed tokens, or webhook HMAC** — see
+  [`python-web-cryptography`](../python-web-cryptography/SKILL.md).
 - **FIPS 140-3 binary/module crypto auditing** — see
-  [`python-crypto-and-fips-audit`](../python-crypto-and-fips-audit/SKILL.md).
+  [`python-fips-140-3-audit`](../../../extensions/python-fips-140-3-audit/SKILL.md).
 
 ## 1. Password Policy & Hashing (NIST SP 800-63B-4 & OWASP ASVS V6)
 
@@ -52,7 +54,7 @@ Follow **NIST SP 800-63B-4 (Final, July 2025)**:
   FIPS-approved. Use **PBKDF2-HMAC-SHA256** (≥ 600,000 iterations, ≥ 128-bit
   random salt) via a CMVP-validated module (`hashlib.pbkdf2_hmac` on a
   FIPS-backed CPython or `pyca/cryptography` linked to system OpenSSL FIPS).
-  See [`python-crypto-and-fips-audit`](../python-crypto-and-fips-audit/SKILL.md).
+  See [`python-fips-140-3-audit`](../../../extensions/python-fips-140-3-audit/SKILL.md).
 
 ```python
 from argon2 import PasswordHasher
@@ -62,9 +64,11 @@ _HASHER = PasswordHasher()  # Argon2id with safe OWASP-aligned defaults
 _MAX_PASSWORD_BYTES = 1024  # Prevent multi-MB Argon2 CPU/RAM DoS while allowing >=64-char passphrases
 
 
-def hash_password(password: str) -> str:
-    if len(password) < 15:
-        raise ValueError("Password must be at least 15 characters (password-only auth)")
+def hash_password(password: str, *, mfa_enforced: bool = False) -> str:
+    min_length = 8 if mfa_enforced else 15
+    if len(password) < min_length:
+        mode = "MFA-protected auth" if mfa_enforced else "password-only auth"
+        raise ValueError(f"Password must be at least {min_length} characters ({mode})")
     if len(password.encode("utf-8")) > _MAX_PASSWORD_BYTES:
         raise ValueError(f"Password exceeds {_MAX_PASSWORD_BYTES}-byte limit")
     return _HASHER.hash(password)
@@ -92,7 +96,7 @@ def needs_rehash(stored_hash: str) -> bool:
   random secret.
 - Keep access tokens short-lived (**5–15 minutes**).
 - Always pass an explicit `algorithms=[...]` allowlist, `issuer`, `audience`,
-  and `options={"require": ["exp", "iat", "sub", "jti"]}`. Never decode with
+  and `options={"require": ["exp", "iat", "sub", "iss", "aud", "jti"]}`. Never decode with
   `verify_signature=False` in auth paths.
 - Never store JWTs in browser `localStorage` (XSS-accessible) or pass them in
   URL query strings.
@@ -139,7 +143,7 @@ def verify_access_token(
         algorithms=ALLOWED_ALGS,
         issuer=issuer,
         audience=audience,
-        options={"require": ["exp", "iat", "sub", "jti"]},
+        options={"require": ["exp", "iat", "sub", "iss", "aud", "jti"]},
     )
 ```
 
@@ -162,7 +166,16 @@ def verify_access_token(
     `family_id` and force re-authentication.
   - Scope `/logout` revocation strictly to `WHERE token_hash = :h AND user_id = :current_user_id`.
 
-## 4. Session Management & Constant-Time API Keys (ASVS V7 / V11)
+## 4. Session Management, CSRF Protection & Constant-Time API Keys (ASVS V3 / V7 / V11)
+
+### Sessions vs. JWT Decision Matrix
+
+| Client / Architecture | Recommended Default | Why |
+| --- | --- | --- |
+| Server-rendered web apps (Django, HTMX, Jinja2) & same-origin SPAs | **Server-side Sessions** (`HttpOnly` cookie + CSRF) | Instant revocation on logout/password reset; no token exposed to `localStorage` XSS |
+| Third-party OAuth2 SPAs | **BFF pattern** (server-side session cookie + OAuth2 tokens kept server-side) | Keeps access/refresh tokens out of browser JavaScript |
+| Native mobile apps, CLIs, or cross-domain stateless APIs | **Short-lived JWT (5–15 min) + rotating refresh tokens** | No cookie/CSRF friction; supports distributed JWKS verification |
+| Machine-to-machine / background service calls | **OAuth2 `client_credentials` or hashed API keys / mTLS** | Scoped, rotatable non-user credentials |
 
 - **Regenerate session identifiers on login and privilege changes** to prevent
   session fixation (CWE-384):
@@ -171,14 +184,37 @@ def verify_access_token(
     `secrets.token_urlsafe(32)` session ID, store server-side state, delete the
     old session key, and set `HttpOnly; Secure; SameSite=Lax` cookie attributes.
     *(Note: Flask's default client-side cookie `session` has no `session.regenerate()` method.)*
+- **Mandatory CSRF protection for cookie-authenticated endpoints (CWE-352):**
+  - Any state-changing route (`POST`, `PUT`, `PATCH`, `DELETE`) authenticated via
+    browser cookies — including **Django sessions**, **FastAPI/Flask Redis
+    sessions**, and **OAuth2 BFF cookies** — **MUST** enforce CSRF protection.
+    *(Routes authenticated solely via an explicit `Authorization: Bearer` header
+    that never read session cookies are not automatically submitted by browsers,
+    but must never silently fall back to cookies.)*
+  - Treat `SameSite=Lax` as **defense-in-depth**, not a standalone CSRF
+    replacement (sibling subdomains share the same site boundary, and unsafe
+    `GET` endpoints bypass `SameSite=Lax`). Never mutate state on `GET`, `HEAD`,
+    or `OPTIONS`.
+  - **Django:** Keep `django.middleware.csrf.CsrfViewMiddleware` enabled, set
+    `CSRF_COOKIE_SECURE = True`, and configure explicit `CSRF_TRUSTED_ORIGINS`
+    in production (never add `@csrf_exempt` to cookie-authenticated endpoints).
+  - **FastAPI / Starlette / BFF:** Combine Fetch Metadata (`Sec-Fetch-Site` +
+    exact `Origin` allowlist) with a server-bound Synchronizer Token (or signed
+    Double-Submit Cookie) compared via `hmac.compare_digest()` — see the
+    runnable `verify_csrf_request()` helper in
+    [references/sessions-rbac-and-revalidation.md](references/sessions-rbac-and-revalidation.md).
 - **Constant-time API key comparison (fail-closed):**
+  Use `verify_api_key` below when comparing against an in-memory/env secret;
+  when storing API keys in a database, store only a SHA-256/HMAC digest and
+  verify with `verify_stored_api_key_hash` in
+  [references/sessions-rbac-and-revalidation.md](references/sessions-rbac-and-revalidation.md).
 
 ```python
 import hmac
 
 
 def verify_api_key(provided: str | None, expected: str | None) -> bool:
-    """Fail-closed, timing-safe API key verification."""
+    """Fail-closed, timing-safe comparison against a runtime-loaded API key."""
     if not provided or not expected:
         return False
     return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))

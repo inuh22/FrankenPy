@@ -5,13 +5,23 @@
 Always resolve both the base directory and target path, then verify containment using `Path.is_relative_to()` (Python 3.9+, never `str.startswith()` which is bypassed by sibling prefixes like `/var/data_evil`).
 
 ```python
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
 
 def safe_resolve_child(base_dir: Path, untrusted_rel: str) -> Path:
     if "\x00" in untrusted_rel or not untrusted_rel:
         raise ValueError("Invalid or empty path")
+    win = PureWindowsPath(untrusted_rel)
+    if PurePosixPath(untrusted_rel).is_absolute() or win.is_absolute() or win.drive:
+        raise ValueError("Absolute or drive-prefixed paths are not permitted")
     base = base_dir.resolve(strict=True)
-    candidate = (base / untrusted_rel).resolve()
+    raw_candidate = base / untrusted_rel
+    cur = base
+    for part in raw_candidate.relative_to(base).parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise PermissionError("Symlink targets are not permitted")
+    candidate = raw_candidate.resolve()
     if not candidate.is_relative_to(base) or candidate == base:
         raise PermissionError("Path escapes allowed base directory")
     return candidate
@@ -267,10 +277,85 @@ def safe_extract_zip(
         _commit_staged_tree(stage_root, dest_root, staged_dirs, staged_files)
 ```
 
-## Upload Validation Checklist
+## Upload Validation Checklist & Web Upload Recipes
 
 1. Enforce streaming request size limits before writing to disk.
 2. Validate real content magic bytes / parser (e.g., Pillow re-encoding for images), never trust `Content-Type` or filename extensions alone.
 3. Generate server-owned UUID storage keys instead of using user-supplied filenames on disk.
 4. Store uploads outside web-served/executable directories (`noexec` mount / object storage with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`).
-5. Use `tempfile.NamedTemporaryFile(delete=True)` or `tempfile.TemporaryDirectory()` — never `tempfile.mktemp()`.
+5. **Treat SVG as active XML/HTML (XSS + XXE risk):** Never serve user-uploaded `.svg` files inline from your application origin (an SVG can execute `<script>`). Either disallow SVG uploads, rasterize them in an isolated sandbox, or serve them from a separate sandboxed storage origin with `Content-Disposition: attachment` and `Content-Security-Policy: sandbox`.
+6. Use `tempfile.NamedTemporaryFile(delete=True)` or `tempfile.TemporaryDirectory()` — never `tempfile.mktemp()`.
+
+### Streaming Bounded Upload Reader (Sync & Async Safe Pattern)
+
+```python
+from typing import BinaryIO
+
+UPLOAD_CHUNK_BYTES = 64 * 1024
+
+
+def read_bounded_upload(stream: BinaryIO, *, max_bytes: int) -> bytes:
+    """Stream an uploaded file in fixed chunks and abort immediately on byte overflow."""
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
+        raise ValueError("max_bytes must be a positive integer")
+    buf = bytearray()
+    while True:
+        chunk = stream.read(UPLOAD_CHUNK_BYTES)
+        if not chunk:
+            break
+        if len(buf) + len(chunk) > max_bytes:
+            buf.clear()
+            raise ValueError(f"Upload exceeds {max_bytes} byte limit")
+        buf.extend(chunk)
+    return bytes(buf)
+```
+
+### Safe Image Re-Encoding with Pillow (`MAX_IMAGE_PIXELS` Decompression-Bomb Cap)
+
+```python
+import io
+from PIL import Image
+
+Image.MAX_IMAGE_PIXELS = 25_000_000  # Block decompression bombs (~25 MP cap)
+ALLOWED_IMAGE_FORMATS = frozenset({"JPEG", "PNG", "WEBP"})
+
+
+def sanitize_uploaded_image(raw_bytes: bytes) -> tuple[bytes, str]:
+    """Verify and re-encode an image to strip EXIF/metadata and trailing polyglot payloads."""
+    with Image.open(io.BytesIO(raw_bytes)) as img:
+        if img.format not in ALLOWED_IMAGE_FORMATS:
+            raise ValueError(f"Unsupported image format: {img.format!r}")
+        img.verify()
+
+    with Image.open(io.BytesIO(raw_bytes)) as img:
+        clean = img.convert("RGB") if img.format == "JPEG" else img.convert("RGBA")
+        out = io.BytesIO()
+        target_format = "JPEG" if img.format == "JPEG" else "PNG"
+        clean.save(out, format=target_format, optimize=True)
+        return out.getvalue(), target_format.lower()
+```
+
+### Direct-to-Object-Storage Presigned Upload Policy (Large Files)
+
+For uploads larger than a few megabytes, avoid buffering through Python workers:
+issue short-lived (e.g., 5-minute) S3/R2/GCS presigned POST policies constrained
+by exact server-generated UUID key, `content-length-range`, and exact allowed
+`Content-Type`:
+
+```python
+import uuid
+
+
+def create_presigned_upload(s3_client, bucket: str, tenant_id: str, max_bytes: int = 25_000_000) -> dict:
+    object_key = f"uploads/{tenant_id}/{uuid.uuid4()}"
+    return s3_client.generate_presigned_post(
+        Bucket=bucket,
+        Key=object_key,
+        Fields={"Content-Type": "application/pdf"},
+        Conditions=[
+            {"Content-Type": "application/pdf"},
+            ["content-length-range", 1, max_bytes],
+        ],
+        ExpiresIn=300,
+    )
+```

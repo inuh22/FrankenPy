@@ -5,6 +5,9 @@
 # FrankenPy modifications: Reset findings per main() call and standardized FrankenPy MIT header.
 """Verify built Python distribution artifacts (wheel + sdist) in a dist directory.
 
+Applicability: Publishable Python libraries only — skip for deployed web apps
+(`[tool.uv] package = false`).
+
 Read-only: never modifies the project or the artifacts.
 
 Checks:

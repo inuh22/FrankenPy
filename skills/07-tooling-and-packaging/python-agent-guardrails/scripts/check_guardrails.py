@@ -99,7 +99,9 @@ def report(level: str, area: str, msg: str) -> None:
     global errors, warnings
     if level == "ERROR":
         errors += 1
-    elif level == "WARN":
+        print(f"{level:5s} {area}: {msg}", file=sys.stderr)
+        return
+    if level == "WARN":
         warnings += 1
     print(f"{level:5s} {area}: {msg}")
 
@@ -225,16 +227,30 @@ def check_settings_file(path: Path, root: Path) -> None:
                         )
 
 
+def _is_shell_script(script: Path, text: str) -> bool:
+    if script.suffix.lower() in {".sh", ".bash", ".zsh"}:
+        return True
+    first_line = text.splitlines()[0] if text else ""
+    return first_line.startswith("#!") and bool(re.search(r"\b(?:sh|bash|zsh)\b", first_line))
+
+
 def check_hook_script(script: Path, event: str, root: Path) -> None:
     try:
         text = script.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return
-    # exit 1 used in a blockable event does NOT block (only exit 2 does)
+    # exit 1 used in a blockable event does NOT block (only exit 2 does);
+    # `return 1` is only a shell exit idiom (never flag Python `return 1`).
     if event in BLOCKABLE_EVENTS:
+        is_shell = _is_shell_script(script, text)
+        exit1_re = (
+            r"(?:\b(?:exit|return)\s+1\b|\bsys\.exit\(\s*1\s*\))"
+            if is_shell
+            else r"(?:\bexit\s+1\b|\bsys\.exit\(\s*1\s*\))"
+        )
         for lineno, line in enumerate(text.splitlines(), 1):
             code_line = line.split("#", 1)[0]
-            if re.search(r"(?:\b(?:exit|return)\s+1\b|\bsys\.exit\(\s*1\s*\))", code_line):
+            if re.search(exit1_re, code_line):
                 report(
                     "WARN",
                     str(script),
@@ -250,12 +266,12 @@ def check_hook_script(script: Path, event: str, root: Path) -> None:
     if (
         event == "Stop"
         and (root / ".pre-commit-config.yaml").is_file()
-        and "pre-commit" not in text
+        and not re.search(r"\b(?:pre-commit|ruff|pytest)\b", text)
     ):
         report(
             "WARN",
             str(script),
-            "repo has .pre-commit-config.yaml but the Stop gate never runs pre-commit — the agent can sign off changes the commit hook will reject (parity gap)",
+            "repo has .pre-commit-config.yaml but the Stop gate runs neither pre-commit nor ruff/pytest — the agent can sign off changes the commit hook will reject (parity gap)",
         )
     if "jq " in text and "command -v jq" not in text:
         report(

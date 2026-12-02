@@ -1,8 +1,11 @@
 # Temporal Python Unit, Integration, Replay, and Local Setup Patterns
 
-## 1. Time-Skipping Workflow Tests
+## 1. Time-Skipping Workflow Tests & CI Test-Server Binary Caching
 
 `WorkflowEnvironment.start_time_skipping()` automatically advances simulated time whenever all workflows are blocked on `asyncio.sleep()` or timers, turning 30-day reminder/billing workflows into sub-second pytest runs. Use `await workflow_env.sleep(timedelta(days=7))` to manually advance time while testing signals and queries mid-execution.
+
+- **CI binary caching / air-gapped runners:** On first invocation, `start_time_skipping()` downloads the Temporal Java test-server binary into a temp/cache directory. In CI, persist the download cache (or preinstall the binary and pass `test_server_existing_path="/usr/local/bin/temporal-test-server"`) so test jobs stay fast and deterministic without external network flakiness.
+- **Synchronous activities:** If any activity registered with `Worker(...)` is a regular synchronous `def` function (e.g., calling `psycopg` or `boto3`), pass `activity_executor=concurrent.futures.ThreadPoolExecutor(max_workers=4)` to `Worker(...)`; omitting it raises a `TypeError` at worker startup.
 
 ## 2. Error Injection & Retry Testing
 

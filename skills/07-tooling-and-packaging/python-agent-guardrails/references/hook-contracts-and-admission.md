@@ -15,9 +15,9 @@ Keep `AGENTS.md` canonical and concise (import via `@AGENTS.md` inside `CLAUDE.m
 ```markdown
 # Repository Agent Rules
 - Python 3.11+ only; manage dependencies exclusively via `uv` (`uv sync --locked`).
-- Never bypass hooks (`--no-verify`), force-push `main`, or commit secrets/`.env`.
+- Never bypass hooks (`--no-verify`), force-push `main`, commit `.env`/secrets, edit already-applied migrations, or run destructive DB commands against non-local databases.
 - Never weaken assertions or edit test configs to make a failing test pass.
-- Before claiming completion, run: `uv run ruff check . && uv run ruff format --check . && uv run mypy src tests && uv run pytest`.
+- Before claiming completion, run: `uv run ruff check . && uv run ruff format --check . && uv run mypy . && uv run pytest`.
 - Never run `git commit` or `git push` without explicit user approval.
 ```
 

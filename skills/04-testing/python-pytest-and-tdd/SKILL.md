@@ -17,6 +17,10 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) first.
 
 **Boundaries:** Repository test/coverage/Hypothesis/mutmut/tox configuration
 lives in [python-test-infrastructure](../python-test-infrastructure/SKILL.md);
+FastAPI app/lifespan patterns in
+[fastapi-expert](../../02-architecture/fastapi-expert/SKILL.md);
+Django/DRF patterns in
+[django-expert](../../02-architecture/django-expert/SKILL.md);
 SAST/DAST/security fuzzing in
 [python-security-testing-and-review](../../08-security/python-security-testing-and-review/SKILL.md);
 Temporal workflow replay testing in
@@ -110,6 +114,7 @@ def test_order_access_contract(
 ## References
 
 - [pytest Design, Fixture Isolation & Mocking Boundaries](references/pytest-design-and-isolation.md)
+- [Web API & Database Integration Testing (FastAPI, SQLAlchemy & `pytest-django`)](references/web-api-and-db-testing.md)
 - [TDD Anti-Slop Rules, API Contract Testing & Test Documentation](references/tdd-and-api-contracts.md)
 
 ---

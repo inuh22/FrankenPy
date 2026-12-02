@@ -21,14 +21,16 @@ durable workflow replay testing in
 retry/stability theory in
 [python-error-handling-and-resilience](../../05-debugging-and-errors/python-error-handling-and-resilience/SKILL.md).
 
-## 1. Choosing the Right Execution Mechanism
+## 1. 3-Tier Durability Ladder (Start Simple, Add Brokers Only When Needed)
 
-| Mechanism | Use When | Do NOT Use When |
-|---|---|---|
-| FastAPI `BackgroundTasks` | Fire-and-forget post-response housekeeping (< 5s, loss tolerable) | Payments, emails, webhooks, or anything needing retry/durability |
-| **Arq** (Redis + `asyncio`) | Lightweight async Python jobs on Redis | Complex DAG workflows or strict AMQP routing |
-| **Dramatiq** (Redis/RabbitMQ) | Clean, reliable synchronous/threaded Python workers | Deep Celery ecosystem dependencies |
-| **Celery** (Redis/RabbitMQ) | Full-featured mature distributed task queue + beat scheduling | Small apps where Arq/Dramatiq suffices |
+Do not spin up Celery + RabbitMQ + an outbox table for a simple web app whose
+background work fits inside Postgres or a single Redis instance:
+
+| Tier | Mechanism | Use When | Do NOT Use When |
+| --- | --- | --- | --- |
+| **Tier 1 — Best-Effort In-Process** | FastAPI `BackgroundTasks` | Post-response housekeeping (< 5 s, loss tolerable; pass scalar IDs only, never a request DB session!) | Payments, emails, webhooks, or anything needing retry/durability |
+| **Tier 2 — Standard Durable Web Jobs** | `transaction.on_commit()` + Django 6 `django.tasks` / Postgres-backed queues (`Procrastinate`) / **Arq** / **Dramatiq** | Most Django & FastAPI apps needing retries, persistence, and clean ops without heavy broker sprawl | Complex multi-step DAGs or massive multi-tenant throughput |
+| **Tier 3 — Distributed Broker + Outbox** | **Celery** / **Dramatiq** + **Transactional Outbox** + lease-aware CAS + DLQ | High-throughput or financially critical systems requiring guaranteed DB-to-broker atomicity & beat scheduling | Small apps where Tier 2 suffices |
 
 ## 2. Mandatory Security Controls for Task Queues
 
@@ -62,7 +64,7 @@ At-least-once delivery means **every job will eventually run twice**.
 - **Idempotency key & lease-safe claims:** Derive a deterministic key
   (`f"invoice:{tenant_id}:{invoice_id}:send"`) and enforce a unique database
   constraint or lease-aware atomic claim
-  (`UPDATE jobs SET status='running', lease_until=:lease, attempt=attempt+1 WHERE id=:id AND (status IN ('queued', 'retry_scheduled') OR (status='running' AND lease_until < NOW())) RETURNING *`)
+  (`UPDATE jobs SET status='running', started_at=:now, lease_until=:lease, attempt=attempt+1 WHERE id=:id AND (status IN ('queued', 'retry_scheduled') OR (status='running' AND lease_until < :now)) RETURNING *`)
   so scheduled retries and crashed workers can be safely redelivered without duplicate active execution.
 - **Explicit UTC timestamps:** Always use `datetime.now(UTC)` — never
   `datetime.utcnow()`.

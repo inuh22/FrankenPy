@@ -28,6 +28,25 @@ def test_redirect_sanitizer_never_returns_external_host(raw_target: str):
     assert not any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
 ```
 
+## In-Process OpenAPI Contract Fuzzing (`Schemathesis` + ASGI)
+
+Run capped, deterministic contract fuzzing directly against your FastAPI/Starlette
+ASGI app in CI without deploying a separate staging server:
+
+```python
+import schemathesis
+from hypothesis import settings
+
+schema = schemathesis.openapi.from_asgi("/openapi.json", app)
+
+
+@schema.parametrize()
+@settings(max_examples=25, deadline=None)
+def test_openapi_endpoints_never_500_or_violate_schema(case):
+    response = case.call_asgi()
+    case.validate_response(response)
+```
+
 ## DAST Triage Workflow
 
 1. **Reconnaissance & Inventory (within scope):** Enumerate OpenAPI specs, active routes, auth schemes, and response headers.

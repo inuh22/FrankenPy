@@ -29,8 +29,10 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) for shared operating rul
   [`python-auth-and-access-control`](../python-auth-and-access-control/SKILL.md).
 - **Secret storage, `pydantic-settings`, or CI secret federation** — see
   [`python-secrets-and-config-security`](../python-secrets-and-config-security/SKILL.md).
+- **Applied web encryption, signed tokens, or webhook HMAC** — see
+  [`python-web-cryptography`](../python-web-cryptography/SKILL.md).
 - **Cryptography selection or FIPS 140-3 auditing** — see
-  [`python-crypto-and-fips-audit`](../python-crypto-and-fips-audit/SKILL.md).
+  [`python-fips-140-3-audit`](../../../extensions/python-fips-140-3-audit/SKILL.md).
 
 ## 1. Input Validation & Trust Boundaries
 
@@ -68,7 +70,6 @@ class DocumentRequest(BaseModel):
   autoescaping enabled and pass user data only as context variables.
 
 ```python
-import json
 import yaml
 from defusedxml import ElementTree as DefusedET
 from pydantic import BaseModel, ConfigDict
@@ -81,7 +82,7 @@ class Payload(BaseModel):
 
 # GOOD: safe JSON + schema validation, safe YAML, defused XML
 def parse_json_payload(raw: bytes) -> Payload:
-    return Payload.model_validate(json.loads(raw))
+    return Payload.model_validate_json(raw)
 
 
 def parse_yaml_config(raw: str) -> object:
@@ -100,28 +101,40 @@ they are bypassed by sibling directories sharing a prefix (e.g.,
 
 ### Mandatory File-Path Containment Rules
 
-1. Reject null bytes (`"\x00" in raw_name`).
-2. Resolve both the trusted root directory and the joined target path with
-   `Path.resolve()`.
+1. Reject null bytes (`"\x00" in raw_name`) and absolute POSIX/Windows paths
+   (`PurePosixPath(raw_name).is_absolute()` / `PureWindowsPath(raw_name).is_absolute()`).
+2. Resolve the trusted root directory (`base_dir.resolve(strict=True)`) and the
+   joined target path with `Path.resolve()`.
 3. Enforce containment with **`target.is_relative_to(base)`** (Python 3.9+),
    never `str(target).startswith(str(base))`.
-4. Check `target.is_symlink()` or reject unexpected symlinks when reading/writing
-   user-controlled directories; enforce file size limits and store uploads under
-   server-generated opaque IDs (e.g., UUIDs) outside the web root.
+4. Check for symlinks **before** `.resolve()` (since `.resolve()` dereferences
+   symlinks so `resolved.is_symlink()` is always `False`) and use `os.O_NOFOLLOW`
+   for TOCTOU-hardened POSIX opens; enforce file size limits and store uploads
+   under server-generated opaque IDs (e.g., UUIDs) outside the web root.
 5. Use `tempfile.NamedTemporaryFile` / `tempfile.TemporaryDirectory` — never
    predictable `/tmp/...` paths (CWE-377).
 
 ```python
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
 def resolve_safe_path(base_dir: Path, untrusted_relpath: str) -> Path:
-    """Resolve an untrusted relative path strictly inside base_dir."""
+    """Resolve an untrusted relative path strictly inside base_dir (rejecting symlinks & drive prefixes)."""
     if "\x00" in untrusted_relpath or not untrusted_relpath:
         raise ValueError("Invalid path")
+    win = PureWindowsPath(untrusted_relpath)
+    if PurePosixPath(untrusted_relpath).is_absolute() or win.is_absolute() or win.drive:
+        raise ValueError("Absolute or drive-prefixed paths are not permitted")
 
-    base = base_dir.resolve()
-    candidate = (base / untrusted_relpath).resolve()
+    base = base_dir.resolve(strict=True)
+    raw_candidate = base / untrusted_relpath
+    # Reject symlinks anywhere along the untrusted relative path (intermediate dirs or leaf).
+    cur = base
+    for part in raw_candidate.relative_to(base).parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise PermissionError("Symlink targets are not permitted")
+    candidate = raw_candidate.resolve()
 
     # GOOD: Path.is_relative_to prevents sibling-prefix bypasses (/uploads_secret)
     if not candidate.is_relative_to(base) or candidate == base:
@@ -152,244 +165,13 @@ def resolve_safe_path(base_dir: Path, untrusted_relpath: str) -> Path:
   commits are not OS-transactional against a concurrent privileged writer
   mutating parent directories mid-commit.
 
-```python
-import os
-import shutil
-import stat
-import tarfile
-import tempfile
-import zipfile
-from pathlib import Path, PurePosixPath, PureWindowsPath
-
-MAX_FILES = 1_000
-MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MiB per file
-MAX_BYTES = 50 * 1024 * 1024       # 50 MiB total
-CHUNK_SIZE = 64 * 1024
-
-
-def _validate_limits(max_files: int, max_file_bytes: int, max_bytes: int) -> None:
-    for name, value in (
-        ("max_files", max_files),
-        ("max_file_bytes", max_file_bytes),
-        ("max_bytes", max_bytes),
-    ):
-        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-            raise ValueError(f"{name} must be a positive integer")
-
-
-def _validate_archive_target(root: Path, raw_name: str, *, is_dir: bool) -> Path:
-    if not raw_name or "\x00" in raw_name or "\\" in raw_name or ":" in raw_name:
-        raise PermissionError(f"Unsafe archive member path: {raw_name!r}")
-    posix_path = PurePosixPath(raw_name)
-    win_path = PureWindowsPath(raw_name)
-    if posix_path.is_absolute() or win_path.is_absolute() or win_path.drive:
-        raise PermissionError(f"Absolute or drive-qualified archive path: {raw_name!r}")
-    if ".." in posix_path.parts or ".." in win_path.parts:
-        raise PermissionError(f"Parent-traversal segment disallowed: {raw_name!r}")
-    target = (root / posix_path).resolve()
-    if not target.is_relative_to(root):
-        raise PermissionError(f"Archive member escapes destination: {raw_name!r}")
-    if not is_dir and target == root:
-        raise PermissionError(f"Invalid archive file target: {raw_name!r}")
-    return target
-
-
-def _open_new_file(path: Path):
-    flags = (
-        os.O_WRONLY
-        | os.O_CREAT
-        | os.O_EXCL
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_BINARY", 0)
-    )
-    fd = os.open(path, flags, 0o600)
-    return os.fdopen(fd, "wb")
-
-
-def _make_dir(path: Path, created_dirs: list[Path]) -> None:
-    missing: list[Path] = []
-    cur = path
-    while not cur.exists() and not cur.is_symlink():
-        missing.append(cur)
-        cur = cur.parent
-    if cur.is_symlink():
-        raise PermissionError(f"Refusing to traverse symlink directory: {cur}")
-    if not cur.is_dir():
-        raise FileExistsError(f"Parent path is not a directory: {cur}")
-    for directory in reversed(missing):
-        directory.mkdir()
-        created_dirs.append(directory)
-
-
-def _cleanup_extracted(created_files: list[Path], created_dirs: list[Path]) -> None:
-    for path in reversed(created_files):
-        path.unlink(missing_ok=True)
-    for path in reversed(created_dirs):
-        try:
-            path.rmdir()
-        except OSError:
-            pass
-
-
-def _assert_no_symlink_components(dest_root: Path, rel_path: Path) -> None:
-    cur = dest_root
-    for part in rel_path.parts:
-        cur = cur / part
-        if cur.is_symlink():
-            raise PermissionError(f"Destination path traverses symlink: {rel_path.as_posix()!r}")
-
-
-def _prepare_dest_root(dest_dir: Path) -> Path:
-    if dest_dir.is_symlink():
-        raise PermissionError(f"Destination directory must not be a symlink: {dest_dir}")
-    dest_root = dest_dir.resolve()
-    dest_root.mkdir(parents=True, exist_ok=True)
-    return dest_root
-
-
-def _commit_staged_tree(
-    stage_root: Path,
-    dest_root: Path,
-    staged_dirs: list[Path],
-    staged_files: list[Path],
-) -> None:
-    for staged_dir in staged_dirs:
-        rel = staged_dir.relative_to(stage_root)
-        _assert_no_symlink_components(dest_root, rel)
-        dest_path = dest_root / rel
-        if dest_path.exists() and not dest_path.is_dir():
-            raise FileExistsError(f"Destination path exists as non-directory: {rel.as_posix()!r}")
-
-    for staged_file in staged_files:
-        rel = staged_file.relative_to(stage_root)
-        _assert_no_symlink_components(dest_root, rel)
-        dest_file = dest_root / rel
-        if dest_file.exists() or dest_file.is_symlink():
-            raise FileExistsError(f"Refusing to overwrite existing path: {rel.as_posix()!r}")
-
-    committed_files: list[Path] = []
-    committed_dirs: list[Path] = []
-    try:
-        for staged_dir in staged_dirs:
-            _make_dir(dest_root / staged_dir.relative_to(stage_root), committed_dirs)
-        for staged_file in staged_files:
-            rel = staged_file.relative_to(stage_root)
-            dest_file = dest_root / rel
-            _make_dir(dest_file.parent, committed_dirs)
-            _assert_no_symlink_components(dest_root, rel)
-            try:
-                os.link(staged_file, dest_file)
-            except FileExistsError:
-                raise
-            except OSError:
-                with _open_new_file(dest_file) as dst, staged_file.open("rb") as src:
-                    shutil.copyfileobj(src, dst, length=CHUNK_SIZE)
-            committed_files.append(dest_file)
-    except Exception:
-        _cleanup_extracted(committed_files, committed_dirs)
-        raise
-
-
-def safe_extract_tar(
-    archive_path: Path,
-    dest_dir: Path,
-    *,
-    max_files: int = MAX_FILES,
-    max_file_bytes: int = MAX_FILE_BYTES,
-    max_bytes: int = MAX_BYTES,
-) -> None:
-    _validate_limits(max_files, max_file_bytes, max_bytes)
-    dest_root = _prepare_dest_root(dest_dir)
-    with tempfile.TemporaryDirectory(dir=dest_root, prefix=".extract-stage-") as stage_str:
-        stage_root = Path(stage_str).resolve()
-        staged_dirs: list[Path] = []
-        staged_files: list[Path] = []
-        file_count = 0
-        total_written = 0
-        with tarfile.open(archive_path, "r:*") as tf:
-            for member in tf:
-                file_count += 1
-                if file_count > max_files:
-                    raise ValueError("Tar archive exceeds maximum file count")
-                if not (member.isfile() or member.isdir()):
-                    raise PermissionError(f"Disallowed tar member type: {member.name!r}")
-                _validate_archive_target(stage_root, member.name, is_dir=member.isdir())
-                if hasattr(tarfile, "data_filter"):
-                    member = tarfile.data_filter(member, stage_root)
-                target = _validate_archive_target(stage_root, member.name, is_dir=member.isdir())
-                if member.isdir():
-                    if target != stage_root:
-                        _make_dir(target, staged_dirs)
-                    continue
-                if member.size < 0 or member.size > max_file_bytes:
-                    raise ValueError(f"Tar entry exceeds per-file limit: {member.name!r}")
-                if total_written + member.size > max_bytes:
-                    raise ValueError("Tar archive exceeds maximum uncompressed size")
-                _make_dir(target.parent, staged_dirs)
-                src = tf.extractfile(member)
-                if src is None:
-                    raise PermissionError(f"Unreadable tar member: {member.name!r}")
-                file_written = 0
-                with src, _open_new_file(target) as dst:
-                    while chunk := src.read(CHUNK_SIZE):
-                        file_written += len(chunk)
-                        total_written += len(chunk)
-                        if file_written > max_file_bytes:
-                            raise ValueError(f"Tar entry exceeds per-file limit: {member.name!r}")
-                        if total_written > max_bytes:
-                            raise ValueError("Tar archive exceeds maximum uncompressed size")
-                        dst.write(chunk)
-                staged_files.append(target)
-        _commit_staged_tree(stage_root, dest_root, staged_dirs, staged_files)
-
-
-def safe_extract_zip(
-    archive_path: Path,
-    dest_dir: Path,
-    *,
-    max_files: int = MAX_FILES,
-    max_file_bytes: int = MAX_FILE_BYTES,
-    max_bytes: int = MAX_BYTES,
-) -> None:
-    _validate_limits(max_files, max_file_bytes, max_bytes)
-    dest_root = _prepare_dest_root(dest_dir)
-    with tempfile.TemporaryDirectory(dir=dest_root, prefix=".extract-stage-") as stage_str:
-        stage_root = Path(stage_str).resolve()
-        staged_dirs: list[Path] = []
-        staged_files: list[Path] = []
-        total_written = 0
-        with zipfile.ZipFile(archive_path, "r") as zf:
-            infos = zf.infolist()
-            if len(infos) > max_files:
-                raise ValueError("Zip archive exceeds maximum file count")
-            for info in infos:
-                mode = info.external_attr >> 16
-                file_type = stat.S_IFMT(mode)
-                if stat.S_ISLNK(mode) or file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
-                    raise PermissionError(f"Disallowed zip member type: {info.filename!r}")
-                target = _validate_archive_target(stage_root, info.filename, is_dir=info.is_dir())
-                if info.is_dir():
-                    if target != stage_root:
-                        _make_dir(target, staged_dirs)
-                    continue
-                if info.file_size > max_file_bytes:
-                    raise ValueError(f"Zip entry exceeds per-file limit: {info.filename!r}")
-                if total_written + info.file_size > max_bytes:
-                    raise ValueError("Zip archive exceeds maximum uncompressed size")
-                _make_dir(target.parent, staged_dirs)
-                file_written = 0
-                with zf.open(info, "r") as src, _open_new_file(target) as dst:
-                    while chunk := src.read(CHUNK_SIZE):
-                        file_written += len(chunk)
-                        total_written += len(chunk)
-                        if file_written > max_file_bytes:
-                            raise ValueError(f"Zip entry exceeds per-file limit: {info.filename!r}")
-                        if total_written > max_bytes:
-                            raise ValueError("Zip archive exceeds maximum uncompressed size")
-                        dst.write(chunk)
-                staged_files.append(target)
-        _commit_staged_tree(stage_root, dest_root, staged_dirs, staged_files)
-```
+> **Canonical Implementation (`safe_extract_tar` / `safe_extract_zip` & Web Uploads):**
+> Use the tested, single-source implementations in
+> [`references/file-handling-and-zip-slip.md`](references/file-handling-and-zip-slip.md)
+> (covering `safe_extract_tar`, `safe_extract_zip`, `read_bounded_upload`,
+> Pillow `MAX_IMAGE_PIXELS` re-encoding, SVG XSS isolation, and S3 presigned
+> upload policies). Never call raw `tarfile.extractall()` or `zipfile.extractall()`
+> on untrusted archives.
 
 ## 4. Secure Subprocess Execution & Argument Injection (OWASP A05:2025 / ASVS V1)
 

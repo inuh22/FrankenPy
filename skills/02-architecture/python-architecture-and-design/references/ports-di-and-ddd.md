@@ -1,12 +1,14 @@
 # Ports, Dependency Injection, Bounded Contexts, and ADRs
 
-## Pragmatic Hexagonal Layout in Python
+## Tier 1 → Tier 3 Architecture Escalation Guide
 
-Only introduce a `Protocol` port when you actually need to decouple I/O (DB, HTTP, payment provider, clock) for testing or swapping implementations — never wrap pure functions in useless interfaces.
+- **Tier 1 (Modular Monolith — default):** Organize by domain vertical (`orders/`, `billing/`, `accounts/`) rather than flat technical buckets (`all_models.py`, `all_views.py`). Keep views/routers thin, put business logic and DB transaction boundaries in `services.py`, and use your ORM directly.
+- **Tier 2 (Targeted `Protocol` Ports):** Add `typing.Protocol` interfaces only at external third-party I/O boundaries (payments, email, search, clocks) so unit tests stay fast without monkeypatching HTTP libraries.
+- **Tier 3 (Pragmatic Hexagonal / DDD — large multi-context systems only):** Only introduce repository ports and separate domain entities when domain complexity genuinely justifies decoupling persistence from business rules:
 
 - **Domain (`domain/`):** Pure dataclasses, enums, value objects, domain exceptions, and policy rules. Zero framework imports.
-- **Services (`services/`):** Orchestrate use cases using `Protocol` ports; enforce authorization and invariants.
-- **Adapters (`adapters/`):** FastAPI routers, SQLAlchemy repositories, `httpx` clients, background job consumers.
+- **Services (`services/`):** Orchestrate use cases, own the DB transaction boundary, and enforce authorization and invariants.
+- **Adapters (`adapters/`):** FastAPI routers, Django views, SQLAlchemy/Django persistence, `httpx` clients, background job consumers.
 - **Composition Root (`app.py` / `bootstrap.py`):** Construct settings (via lazy `get_settings()`), DB engines, and services in one place and inject them into routers/workers.
 
 ## DDD Essentials Without Bloat

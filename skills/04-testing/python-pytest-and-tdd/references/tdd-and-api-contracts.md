@@ -19,7 +19,7 @@
 
 For every FastAPI / Django DRF endpoint:
 1. Validate response JSON against the declared Pydantic v2 response schema (or OpenAPI spec via Schemathesis).
-2. Verify RFC 9457 error structure (`application/problem+json`) on `400`/`404`/`422`/`500` without leaking tracebacks.
+2. Verify the service's declared error envelope (RFC 9457 `application/problem+json` for greenfield APIs, or the repository's documented error convention per `GUARDRAILS.md`) on `400`/`404`/`422`/`500` without leaking tracebacks or internal paths.
 3. Verify unauthenticated (`401`), unauthorized role (`403`), cross-tenant BOLA (`403`/`404`), and extra-field rejection (`422`).
 
 ## Concise Test Naming & Documentation

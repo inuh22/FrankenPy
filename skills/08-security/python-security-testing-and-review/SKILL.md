@@ -27,7 +27,7 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) for shared operating rul
   [`python-pytest-and-tdd`](../../04-testing/python-pytest-and-tdd/SKILL.md) and
   [`python-test-infrastructure`](../../04-testing/python-test-infrastructure/SKILL.md).
 - **Cryptography / FIPS 140-3 binary auditing** — see
-  [`python-crypto-and-fips-audit`](../python-crypto-and-fips-audit/SKILL.md).
+  [`python-fips-140-3-audit`](../../../extensions/python-fips-140-3-audit/SKILL.md).
 
 ## Mandatory Policy: Defensive Code Review vs. Penetration Testing
 

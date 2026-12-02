@@ -15,7 +15,7 @@ Build fast, tamper-resistant GitHub Actions CI pipelines for Python **3.11–3.1
 repositories. Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) first.
 
 **Boundaries:** Tag-triggered PyPI releases live in
-[python-release-pipeline](../python-release-pipeline/SKILL.md); Dependabot,
+[python-release-pipeline](../../../extensions/python-release-pipeline/SKILL.md); Dependabot,
 CodeQL, and SBOM posture in
 [python-supply-chain-security](../../08-security/python-supply-chain-security/SKILL.md).
 *(Note: GitLab CI is outside current FrankenPy scope; keep pipeline logic in
@@ -39,15 +39,22 @@ standard `uv run` commands so future CI providers remain easy to add.)*
    python3 scripts/check_workflows.py --repo . --strict
    ```
 
-## 2. Reliable Matrix, Coverage & Aggregator Architecture
+## 2. Single-Python Web App CI (Default) vs. Multi-Version Library Matrix
 
-- **Always quote Python version strings:** `['3.11', '3.12', '3.13', '3.14', '3.15']`
-  (unquoted `3.10` parses as float `3.1` in YAML).
+- **Deployed web apps (default):** Pin a single runtime version in
+  `.python-version` (e.g., `'3.13'`), run real Postgres/Redis `services:` for
+  integration tests, check migration drift (`alembic check` or
+  `manage.py makemigrations --check --dry-run`), audit lockfile dependencies
+  with `pip-audit`, enable `uv` caching (`enable-cache: true`), set
+  `concurrency:` and `timeout-minutes: 15`, and run layout-agnostic `mypy .`.
+- **Publishable libraries:** Add a quoted Python version matrix
+  `['3.11', '3.12', '3.13', '3.14', '3.15']` (unquoted `3.10` parses as float
+  `3.1` in YAML) with cross-leg coverage combining (see
+  [references/ci-workflow-templates.md](references/ci-workflow-templates.md)).
 - **Single `all-checks-passed` aggregator job:** Point branch rulesets at one
-  stable aggregator job (`needs: [lint, typecheck, test]`) with
-  **`if: always()`** that explicitly inspects `needs.*.result` and exits non-zero
-  unless every required upstream job succeeded (a skipped required check counts
-  as green on GitHub!).
+  stable aggregator job (`needs: [quality, test]`) with **`if: always()`** that
+  explicitly inspects `needs.*.result` and exits non-zero unless every required
+  upstream job succeeded (a skipped required check counts as green on GitHub!).
 - **Include `merge_group:` trigger** whenever GitHub merge queues are enabled.
 - **Install reproducibly:** `uv sync --locked` (never mutating `uv.lock` in CI).
 
@@ -59,11 +66,16 @@ on:
     branches: [main]
   merge_group:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions: {}
 
 jobs:
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -71,32 +83,62 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@<commit-sha>  # vX.Y.Z
+        with:
+          enable-cache: true
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy src tests
+      - run: uv run mypy .
+      - name: Audit locked dependencies
+        run: |
+          req_file="$(mktemp)"
+          trap 'rm -f "$req_file"' EXIT
+          uv export --locked --no-dev --no-hashes -o "$req_file"
+          uvx --from 'pip-audit==2.10.1' pip-audit -r "$req_file" --no-deps
 
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ['3.11', '3.12', '3.13', '3.14', '3.15']
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: test-only-ci-password
+          POSTGRES_DB: app_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd="pg_isready -U app -d app_test"
+          --health-interval=5s --health-timeout=5s --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s --health-timeout=5s --health-retries=5
     steps:
       - uses: actions/checkout@<commit-sha>  # vX.Y.Z
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@<commit-sha>  # vX.Y.Z
         with:
-          python-version: ${{ matrix.python-version }}
+          enable-cache: true
       - run: uv sync --locked
+      # Verify no unmigrated schema changes exist (Django: manage.py makemigrations --check --dry-run)
+      - run: uv run alembic check
+        env:
+          DATABASE_URL: postgresql+psycopg://app:test-only-ci-password@127.0.0.1:5432/app_test
       - run: uv run coverage run -m pytest
+        env:
+          DATABASE_URL: postgresql+psycopg://app:test-only-ci-password@127.0.0.1:5432/app_test
+          REDIS_URL: redis://127.0.0.1:6379/0
 
   all-checks-passed:
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [quality, test]
     steps:
       - name: Verify required checks succeeded

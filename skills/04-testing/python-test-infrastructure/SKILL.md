@@ -46,10 +46,13 @@ testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
 filterwarnings = ["error"]
+# FastAPI async suites:  asyncio_mode = "auto"  (requires pytest-asyncio)
+# Django suites:         DJANGO_SETTINGS_MODULE = "config.settings.test"  (requires pytest-django)
 
 [tool.coverage.run]
 branch = true
-source = ["src"]
+source = ["app"]  # or ["src"] for libraries
+omit = ["**/migrations/*"]
 parallel = true
 relative_files = true
 
@@ -59,21 +62,32 @@ show_missing = true
 skip_covered = false
 ```
 
-## 2. Honest Branch Coverage, Hypothesis & Mutation Testing
+## 2. Baseline Web-App Test Infrastructure vs. Optional Specialized Verification
+
+### Baseline Web-App Infrastructure (Use by Default)
 
 - **Branch coverage (`branch = true`) + proven gate:** Line coverage hides
-  untested `else` / error branches. Pick a realistic `fail_under` band (80–90%)
-  and **prove it actually trips non-zero** when coverage drops.
-- **Hypothesis property-based testing:** Define `ci` (higher `max_examples`,
-  `derandomize=True`) and `dev` profiles in `conftest.py`; persist `.hypothesis/`
-  failing examples when appropriate or convert discovered counterexamples into
-  explicit `@pytest.mark.parametrize` regression tests.
-- **Scoped mutation testing (`mutmut`):** Run `mutmut` on high-risk business
-  logic and security validators (authz, parsers, billing) to expose weak
-  assertions and agent-gamed tests.
-- **Multi-version testing (`3.11`–`3.15`):** Test across supported Python
-  minors locally via `uv run --python 3.1X pytest` (or `tox-uv` / `nox`),
-  matching the CI matrix in
+  untested `else` / error branches. Omit auto-generated `**/migrations/*`, pick
+  a realistic `fail_under` band (80–90%), and **prove it actually trips
+  non-zero** when coverage drops.
+- **Framework runners & real PostgreSQL parity:** Configure `pytest-asyncio`
+  (`asyncio_mode = "auto"`) for FastAPI or `pytest-django`
+  (`DJANGO_SETTINGS_MODULE`) for Django, and run DB integration tests against
+  **real PostgreSQL** (via CI `services:` or test containers) rather than SQLite
+  when using PostgreSQL features (JSONB, constraints, RLS, `select_for_update`).
+
+### Optional Specialized Verification (Add Only When Justified)
+
+- **Hypothesis property-based testing:** Valuable for parsers, serializers, URL
+  sanitizers, and pricing/math invariants (define `ci`/`dev` profiles in
+  `conftest.py` and freeze counterexamples into regression tests).
+- **Scoped mutation testing (`mutmut`):** Target only high-risk business logic
+  and security validators (authz, parsers, billing) — skip full-repo runs on
+  ordinary CRUD web apps.
+- **Multi-version matrices (`3.11`–`3.15`):** Required for **publishable
+  libraries** via `uv run --python 3.1X pytest` (or `tox-uv`/`nox`); deployed
+  web apps should test only their single pinned production Python version
+  (`.python-version`). See
   [python-ci-github-actions](../../07-tooling-and-packaging/python-ci-github-actions/SKILL.md).
 
 ## 3. Flaky-Test Triage & Supply-Chain Integrity

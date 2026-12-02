@@ -34,7 +34,7 @@ repos:
     hooks:
       - id: mypy
         name: mypy (project venv)
-        entry: uv run mypy src tests
+        entry: uv run mypy .
         language: system
         pass_filenames: false
         stages: [pre-push]

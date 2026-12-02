@@ -14,8 +14,10 @@ description: >-
 Design predictable, self-documenting, secure-by-default Python HTTP APIs. Read
 [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) first.
 
-**Boundaries:** Deep API threat modeling (SSRF, CORS, CSP, rate limiting,
-OWASP API 2023) lives in
+**Boundaries:** Framework-specific FastAPI / Starlette ASGI patterns live in
+[fastapi-expert](../fastapi-expert/SKILL.md) and Django / DRF in
+[django-expert](../django-expert/SKILL.md). Deep API threat
+modeling (SSRF, CORS, CSP, rate limiting, OWASP API 2023) lives in
 [python-api-security](../../08-security/python-api-security/SKILL.md);
 AuthN/OAuth2/JWT/BOLA in
 [python-auth-and-access-control](../../08-security/python-auth-and-access-control/SKILL.md);
@@ -37,22 +39,28 @@ internal exception privacy & logging in
 ## 2. Cursor Pagination, Bounded Inputs & DTO Projection
 
 - Prefer **opaque cursor pagination** over `OFFSET` for large/mutable datasets.
-- Enforce server-side bounds (`limit: int = Query(default=20, ge=1, le=100)`)
-  to prevent OWASP API4 resource exhaustion.
+- Enforce server-side bounds (`Annotated[int, Query(ge=1, le=100)] = 20`)
+  to prevent OWASP API4 resource exhaustion and satisfy Ruff `B008`.
 - Always declare explicit **request** (`extra="forbid"`) and **response**
   (`response_model=...`) Pydantic v2 schemas — never return raw ORM objects
   (prevents OWASP API3 property leakage).
 
 ```python
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
 
 # Default-deny router: enforce authentication on every endpoint by default.
+# FastAPI caches dependency results per request (use_cache=True), so injecting
+# CurrentPrincipal in the endpoint reuses the router-level auth result once.
 router = APIRouter(
     prefix="/api/v1/orders",
     tags=["orders"],
     dependencies=[Depends(require_auth)],
 )
+
+CurrentPrincipal = Annotated[Principal, Depends(require_auth)]
 
 
 class OrderItemResponse(BaseModel):
@@ -69,9 +77,9 @@ class OrderPageResponse(BaseModel):
 
 @router.get("", response_model=OrderPageResponse, summary="List tenant orders")
 async def list_orders(
-    principal: Principal = Depends(require_auth),
-    limit: int = Query(default=20, ge=1, le=100),
-    cursor: str | None = Query(default=None, max_length=256),
+    principal: CurrentPrincipal,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: Annotated[str | None, Query(max_length=256)] = None,
 ) -> OrderPageResponse:
     # Delegate to tenant-scoped service using principal.tenant_id; never return raw ORM models.
     return OrderPageResponse(items=[], next_cursor=None)

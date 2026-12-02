@@ -1,8 +1,10 @@
 # Package Layout, Public Surfaces, and Day-One Bootstrap
 
-## Why `src/` Layout Wins
+## Web App Layouts (Django & FastAPI) vs. Library `src/` Layout
 
-With a flat layout (`my_pkg/` at repo root), running `pytest` from the project root imports the working tree directly — masking missing package data (`py.typed`, templates), broken `pyproject.toml` build discovery, and undeclared dependencies. The `src/` layout forces tests to import the installed distribution.
+- **Deployed FastAPI service:** Use `app/` at the repo root with `[tool.uv] package = false`, `.python-version`, `alembic/`, and `tests/`. Group routes, Pydantic schemas, and DB models by domain feature (`app/orders/`, `app/billing/`) once the app grows past a handful of files.
+- **Deployed Django project:** Keep `manage.py`, `config/` (split `settings/base.py`, `settings/production.py`), cohesive Django apps (`accounts/`, `orders/`), and `tests/`.
+- **Publishable libraries & CLIs (`src/` layout):** With a flat layout (`my_pkg/` at repo root), running `pytest` from the project root imports the working tree directly — masking missing package data (`py.typed`, templates), broken `pyproject.toml` build discovery, and undeclared dependencies. The `src/` layout forces tests to import the installed distribution.
 
 ## Curating `__init__.py` and `__all__`
 

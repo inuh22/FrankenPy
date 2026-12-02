@@ -192,6 +192,12 @@ def check_ruff_tables(root: Path, ruff: dict, where: str = "pyproject.toml") -> 
             'select includes "ALL" — every Ruff upgrade silently enables new rules; prefer an explicit list (or hard-pin Ruff and review each bump)',
         )
 
+    if effective_select and (not selected("S", effective_select) or "S" in ignore):
+        warn(
+            where,
+            '[tool.ruff.lint] disables or omits "S" (flake8-bandit security rules) — keep "S" enabled to catch security footguns automatically',
+        )
+
     # This skill's default posture is lint + `ruff format` together, so
     # formatter-conflicting rules are always worth flagging.
     if effective_select:
@@ -224,8 +230,10 @@ def check_ruff_tables(root: Path, ruff: dict, where: str = "pyproject.toml") -> 
         for pattern in pfi:
             expanded = _expand_braces(pattern)
             try:
+                # Ruff anchors patterns containing "/" to the project root; only bare
+                # basename patterns (no "/") match anywhere in the directory tree.
                 matched = any(
-                    any(root.glob(p)) or any(root.glob(f"**/{p}"))
+                    any(root.glob(p)) or ("/" not in p and any(root.glob(f"**/{p}")))
                     for p in expanded
                 )
             except (ValueError, NotImplementedError):

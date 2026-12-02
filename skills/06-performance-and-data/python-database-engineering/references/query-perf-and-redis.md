@@ -14,7 +14,11 @@ Assert query counts in integration tests using SQLAlchemy's `before_cursor_execu
 
 ## Redis Caching Patterns
 
-- **Cache-Aside with Jittered TTL:**
+- **Configure explicit timeouts & async clients:** Always pass
+  `socket_connect_timeout` and `socket_timeout` when constructing `redis.Redis`
+  or `redis.asyncio.Redis` (`redis.asyncio.from_url(url, socket_connect_timeout=2, socket_timeout=2, decode_responses=True)`)
+  so a hung Redis node cannot wedge web workers.
+- **Cache-Aside with Jittered TTL (Modern `set(..., ex=...)`):**
   ```python
   import json
   import random
@@ -22,7 +26,7 @@ Assert query counts in integration tests using SQLAlchemy's `before_cursor_execu
 
   def cache_set_json(redis_client, key: str, payload: dict, *, base_ttl: int = 300) -> None:
       jitter = random.randint(0, max(1, base_ttl // 10))  # noqa: S311 -- non-security TTL jitter
-      redis_client.setex(key, base_ttl + jitter, json.dumps(payload))
+      redis_client.set(key, json.dumps(payload), ex=base_ttl + jitter)
   ```
 - **Stampede protection:** Use probabilistic early expiration or short single-flight locks (`SET lock_key 1 NX EX 5`) for expensive cache misses.
 - **Namespace keys by tenant & schema version:** `f"v2:tenant:{tenant_id}:plan:{plan_id}"` so schema upgrades never serve stale shapes and tenants can never collide.

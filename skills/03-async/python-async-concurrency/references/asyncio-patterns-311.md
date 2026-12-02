@@ -25,8 +25,11 @@ Always bound every outbound socket, HTTP call, lock wait, and queue operation wi
 ## Cancellation Propagation Rules
 
 1. Never use bare `except:` or catch-and-swallow `BaseException`.
-2. When releasing locks or rolling back state on cancellation, guard the cleanup with a short bounded deadline (and shield only the tracked cleanup task if a second outer cancellation could otherwise interrupt lease release) and immediately re-raise `CancelledError`:
+2. When releasing locks or rolling back state on cancellation, guard the cleanup with a short bounded deadline (and shield only the tracked cleanup task if a second outer cancellation could otherwise interrupt lease release), cancel AND await the cancelled cleanup task on timeout so no orphan task warning leaks, and immediately re-raise `CancelledError`:
    ```python
+   import asyncio
+   import contextlib
+
    try:
        await execute_step()
    except asyncio.CancelledError:
@@ -36,6 +39,8 @@ Always bound every outbound socket, HTTP call, lock wait, and queue operation wi
                await asyncio.shield(cleanup)
        except TimeoutError:
            cleanup.cancel()
+           with contextlib.suppress(asyncio.CancelledError):
+               await cleanup
        raise
    ```
 3. Avoid unawaited `asyncio.shield()` calls — always retain a reference to the wrapped task and cancel or await it within a bounded shutdown timeout.

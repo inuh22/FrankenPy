@@ -14,7 +14,7 @@
 - **Environment & globals:** Use `monkeypatch.setenv()` / `monkeypatch.setattr()` so changes revert automatically after every test.
 - **Fixture scope:** Default mutable fixtures to `scope="function"`; reserve `module`/`session` scopes for immutable read-only fixtures or database connections wrapped in per-test transaction rollbacks.
 - **No accidental network I/O:** Block or fake outbound network sockets in unit tests; isolate live integration tests behind `@pytest.mark.integration`.
-- **Fail on unexpected warnings:** Configure `filterwarnings = ["error"]` in `pyproject.toml` so deprecation and runtime warnings are caught early.
+- **Fail on unexpected warnings:** Configure `filterwarnings = ["error"]` in `pyproject.toml` so deprecation and runtime warnings in your own code are caught early; scope targeted ignores strictly to known third-party modules (e.g., `"ignore:.*:DeprecationWarning:some_upstream_pkg.*"`) rather than disabling warning enforcement globally.
 
 ## 3. Fakes, Patch Targeting & Parametrization
 

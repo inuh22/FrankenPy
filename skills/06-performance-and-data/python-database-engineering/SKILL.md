@@ -1,24 +1,33 @@
 ---
 name: python-database-engineering
 description: >-
-  Production Python data-layer engineering for SQL, PostgreSQL, SQLAlchemy 2.x,
-  Alembic, psycopg 3, asyncpg, and Redis: repository seams, explicit
-  transaction and connection-pool ownership, expand-backfill-contract
-  zero-downtime migrations, EXPLAIN-driven indexing, N+1 amplification remedies
-  preserving tenant scope and pagination, and Redis caching/TTL design.
-  Excludes MongoDB and SAP HANA.
+  Production Python data-layer engineering for SQL, PostgreSQL, SQLAlchemy 2.x
+  (sync and async), Django ORM, Alembic, psycopg 3, asyncpg, and Redis:
+  repository seams, explicit transaction and connection-pool ownership,
+  expand-backfill-contract zero-downtime migrations, EXPLAIN-driven indexing,
+  N+1 amplification remedies preserving tenant scope and pagination, and Redis
+  caching/TTL design. Use when designing schemas, SQLAlchemy or Django ORM
+  queries, async database sessions, Alembic/Django migrations, connection pools,
+  or Redis caching. Excludes MongoDB and SAP HANA.
 ---
 
-# Python Database Engineering (SQL, PostgreSQL, SQLAlchemy 2.x & Redis)
+# Python Database Engineering (SQL, PostgreSQL, SQLAlchemy 2.x, Django ORM & Redis)
 
 Build fast, reliable, parameterized Python data layers for relational SQL
-(**PostgreSQL**, **SQLAlchemy 2.x**, **Alembic**, **`psycopg` 3**, **`asyncpg`**)
-and **Redis**. Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) first.
+(**PostgreSQL**, **SQLAlchemy 2.x** sync/async, **Django ORM**, **Alembic**,
+**`psycopg` 3**, **`asyncpg`**) and **Redis**. Read
+[`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) first.
 
 **Boundaries:** Deep SQL-injection threat models, dynamic identifier
 allowlisting (`psycopg.sql.Identifier`), PostgreSQL RLS policies, and
 least-privilege DB roles live in
-[python-database-security](../../08-security/python-database-security/SKILL.md).
+[python-database-security](../../08-security/python-database-security/SKILL.md);
+Django views/settings/DRF patterns in
+[django-expert](../../02-architecture/django-expert/SKILL.md);
+FastAPI lifespan/session dependencies in
+[fastapi-expert](../../02-architecture/fastapi-expert/SKILL.md);
+and general `asyncio` concurrency in
+[python-async-concurrency](../../03-async/python-async-concurrency/SKILL.md).
 **MongoDB and SAP HANA are explicitly out of scope.**
 
 ## 1. Repository Seams, Pools & Explicit Transactions
@@ -44,7 +53,9 @@ least-privilege DB roles live in
   `suspected`.
 - **Fix with bounded eager/batch loading — preserving pagination & tenant scope:**
   Use `selectinload()` (for collections) or `joinedload()` (for scalar
-  many-to-one) on SQLAlchemy 2.x queries, **always retaining `WHERE tenant_id = :tid`
+  many-to-one — call `.unique()` when using `joinedload()` on collection
+  relationships) on SQLAlchemy 2.x queries, or `select_related()` /
+  `prefetch_related()` on Django ORM, **always retaining `WHERE tenant_id = :tid`
   and `LIMIT`**.
 - **EXPLAIN before indexing:** Run `EXPLAIN (ANALYZE, BUFFERS)` on realistic
   cardinalities before adding indexes; create production PostgreSQL indexes with
@@ -64,7 +75,7 @@ def list_tenant_orders_with_items(
         select(Order)
         .options(selectinload(Order.items))
         .where(Order.tenant_id == tenant_id)
-        .order_by(Order.created_at.desc())
+        .order_by(Order.created_at.desc(), Order.id.desc())
         .limit(safe_limit)
     )
     return list(session.scalars(stmt))
@@ -95,7 +106,8 @@ in a single deploy while old app instances are still running:
 
 ## References
 
-- [SQLAlchemy 2.x, Alembic Zero-Downtime Migrations, `psycopg` 3 & `asyncpg`](references/sqlalchemy-alembic-psycopg.md)
+- [SQLAlchemy 2.x (Sync & Async), Alembic Zero-Downtime Migrations, `psycopg` 3 & `asyncpg`](references/sqlalchemy-alembic-psycopg.md)
+- [Django ORM Queries, Transactions, Locking & Zero-Downtime Migrations](references/django-orm-and-migrations.md)
 - [EXPLAIN Indexing, N+1 Remedies & Redis Caching Patterns](references/query-perf-and-redis.md)
 
 ---

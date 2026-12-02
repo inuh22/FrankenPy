@@ -51,6 +51,7 @@ from enum import StrEnum
 import json
 import os
 import sys
+from typing import Annotated
 import typer
 
 app = typer.Typer(no_args_is_help=True)
@@ -69,7 +70,7 @@ def color_enabled() -> bool:
 @app.command()
 def check(
     target: str,
-    fmt: OutputFormat = typer.Option(OutputFormat.TEXT, "--format", "-f"),
+    fmt: Annotated[OutputFormat, typer.Option("--format", "-f")] = OutputFormat.TEXT,
 ) -> None:
     """Validate target configuration and emit machine- or human-readable output."""
     # Lazy-import heavy domain modules inside the command handler

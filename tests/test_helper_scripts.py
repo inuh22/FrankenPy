@@ -25,9 +25,9 @@ SCRIPTS = {
     "check_workflows": REPO_ROOT / "skills/07-tooling-and-packaging/python-ci-github-actions/scripts/check_workflows.py",
     "check_precommit_config": REPO_ROOT / "skills/07-tooling-and-packaging/python-lint-and-precommit/scripts/check_precommit_config.py",
     "check_ruff_config": REPO_ROOT / "skills/07-tooling-and-packaging/python-lint-and-precommit/scripts/check_ruff_config.py",
-    "check_release_setup": REPO_ROOT / "skills/07-tooling-and-packaging/python-release-pipeline/scripts/check_release_setup.py",
+    "check_release_setup": REPO_ROOT / "extensions/python-release-pipeline/scripts/check_release_setup.py",
     "check_wheel": REPO_ROOT / "skills/07-tooling-and-packaging/python-uv-and-packaging/scripts/check_wheel.py",
-    "scan_crypto": REPO_ROOT / "skills/08-security/python-crypto-and-fips-audit/scripts/scan_crypto.py",
+    "scan_crypto": REPO_ROOT / "extensions/python-fips-140-3-audit/scripts/scan_crypto.py",
     "check_supply_chain": REPO_ROOT / "skills/08-security/python-supply-chain-security/scripts/check_supply_chain.py",
 }
 
@@ -326,12 +326,12 @@ class TestHelperScriptsIsolatedReadOnly(unittest.TestCase):
             tc_res = _run_script(SCRIPTS["check_test_config"], "--root", str(t_root), "--strict")
             self.assertEqual(tc_res.returncode, 0, tc_res.stderr)
 
-            # 3. check_ruff_config.py does not false-warn preview rules on select = ["E", "W", "F"]
+            # 3. check_ruff_config.py does not false-warn preview rules on select = ["E", "W", "F", "S"]
             r_root = root / "t_ruff"
             r_root.mkdir()
             (r_root / "pyproject.toml").write_text(
                 '[project]\nname = "demo"\nrequires-python = ">=3.11"\n'
-                '[tool.ruff.lint]\nselect = ["E", "W", "F"]\nignore = ["E501"]\n',
+                '[tool.ruff.lint]\nselect = ["E", "W", "F", "S"]\nignore = ["E501"]\n',
                 encoding="utf-8",
             )
             rf_res = _run_script(SCRIPTS["check_ruff_config"], "--root", str(r_root), "--strict")
@@ -883,6 +883,335 @@ class TestPhase3HelperScriptHardening(unittest.TestCase):
                         sys.modules.pop(k, None)
                     else:
                         sys.modules[k] = v
+
+
+class TestWebDevPhase3HelperScriptFixes(unittest.TestCase):
+    """Targeted regression tests for all 7 Phase 3 web-repo helper-script fixes (AC-3.3)."""
+
+    def test_check_workflows_gates_w003_to_pr_and_skips_block_scalar_python_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wf_dir = root / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            # Non-PR deploy workflow with python-version: 3.10 inside a run: block scalar must pass --require-merge-group --strict
+            (wf_dir / "deploy.yml").write_text(
+                "name: deploy\n"
+                "on:\n  push:\n    branches: [main]\n"
+                "permissions: {}\n"
+                "jobs:\n"
+                "  deploy:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    permissions:\n      contents: read\n"
+                "    steps:\n"
+                "      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd\n"
+                "      - run: |\n"
+                "          cat <<'EOF'\n"
+                "          python-version: 3.10\n"
+                "          EOF\n",
+                encoding="utf-8",
+            )
+            res = _run_script(SCRIPTS["check_workflows"], "--repo", str(root), "--require-merge-group", "--strict")
+            self.assertEqual(res.returncode, 0, f"stdout:\n{res.stdout}\nstderr:\n{res.stderr}")
+            self.assertNotIn("W003", res.stdout)
+            self.assertNotIn("E002", res.stderr)
+
+            # PR workflow lacking merge_group must still trigger W003
+            (wf_dir / "pr.yml").write_text(
+                "name: pr\n"
+                "on: [pull_request]\n"
+                "permissions: {}\n"
+                "jobs:\n"
+                "  t:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    steps:\n      - run: echo ok\n",
+                encoding="utf-8",
+            )
+            res2 = _run_script(SCRIPTS["check_workflows"], "--repo", str(root), "--require-merge-group", "--strict")
+            self.assertEqual(res2.returncode, 1)
+            self.assertIn("W003", res2.stdout)
+
+    def test_check_release_setup_allows_isolated_github_release_contents_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wf_dir = root / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (root / "pyproject.toml").write_text('[project]\nname = "demo"\nversion = "1.0.0"\n', encoding="utf-8")
+            # Separate github-release job with contents: write (no id-token: write) passes --strict
+            (wf_dir / "publish.yml").write_text(
+                "on:\n  push:\n    tags: ['v*']\n"
+                "permissions: {}\n"
+                "jobs:\n"
+                "  publish:\n"
+                "    environment: pypi\n"
+                "    permissions:\n      id-token: write\n"
+                "    steps:\n      - run: uv publish\n"
+                "  github-release:\n"
+                "    needs: [publish]\n"
+                "    permissions:\n      contents: write\n"
+                "    steps:\n      - run: gh release create\n",
+                encoding="utf-8",
+            )
+            res_ok = _run_script(SCRIPTS["check_release_setup"], "--repo", str(root), "--strict")
+            self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+
+            # Co-locating contents: write + id-token: write in the same job MUST still warn
+            (wf_dir / "publish.yml").write_text(
+                "on:\n  push:\n    tags: ['v*']\n"
+                "permissions: {}\n"
+                "jobs:\n"
+                "  publish:\n"
+                "    environment: pypi\n"
+                "    permissions:\n      id-token: write\n      contents: write\n"
+                "    steps:\n      - run: uv publish\n",
+                encoding="utf-8",
+            )
+            res_bad = _run_script(SCRIPTS["check_release_setup"], "--repo", str(root), "--strict")
+            self.assertEqual(res_bad.returncode, 1)
+            self.assertIn("contents-write", res_bad.stderr)
+
+    def test_check_ruff_config_warns_missing_s_and_enforces_root_anchored_globs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "nested" / "sub").mkdir(parents=True)
+            (root / "nested" / "sub" / "foo.py").write_text("x = 1\n", encoding="utf-8")
+            (root / "nested" / "test_bar.py").write_text("assert True\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text(
+                '[project]\nname = "demo"\nrequires-python = ">=3.11"\n'
+                '[tool.ruff.lint]\nselect = ["E4", "F"]\n'
+                '[tool.ruff.lint.per-file-ignores]\n'
+                '"sub/foo.py" = ["F401"]\n'
+                '"test_*.py" = ["S101"]\n',
+                encoding="utf-8",
+            )
+            res = _run_script(SCRIPTS["check_ruff_config"], "--root", str(root), "--strict")
+            self.assertEqual(res.returncode, 1)
+            self.assertIn('omits "S"', res.stderr)
+            self.assertIn("sub/foo.py", res.stderr, "Root-anchored slash glob must not silently match nested/sub/foo.py")
+            self.assertNotIn("test_*.py", res.stderr, "Basename glob without / must match nested/test_bar.py")
+
+    def test_check_precommit_config_require_sha_and_secret_hook_note(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / ".pre-commit-config.yaml"
+            cfg.write_text(
+                "repos:\n"
+                "  - repo: https://github.com/astral-sh/ruff-pre-commit\n"
+                "    rev: v0.14.0\n"
+                "    hooks:\n"
+                "      - id: ruff-check\n",
+                encoding="utf-8",
+            )
+            res_sha = _run_script(SCRIPTS["check_precommit_config"], str(cfg), "--require-sha", "--strict")
+            self.assertEqual(res_sha.returncode, 1)
+            self.assertIn("W107", res_sha.stderr)
+            self.assertIn("N203", res_sha.stdout)
+
+            cfg.write_text(
+                "repos:\n"
+                "  - repo: https://github.com/pre-commit/pre-commit-hooks\n"
+                "    rev: de0fac2e4500dabe0009e67214ff5f5447ce83dd\n"
+                "    hooks:\n"
+                "      - id: detect-private-key\n",
+                encoding="utf-8",
+            )
+            res_clean = _run_script(SCRIPTS["check_precommit_config"], str(cfg), "--require-sha", "--strict")
+            self.assertEqual(res_clean.returncode, 0, res_clean.stdout + res_clean.stderr)
+            self.assertNotIn("N203", res_clean.stdout)
+
+    def test_check_test_config_catches_cov_without_table_and_zero_fail_under(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root1 = Path(tmp) / "no_cov_table"
+            root1.mkdir()
+            (root1 / "pyproject.toml").write_text(
+                '[tool.pytest.ini_options]\naddopts = "--cov=app"\n',
+                encoding="utf-8",
+            )
+            r1 = _run_script(SCRIPTS["check_test_config"], "--root", str(root1))
+            self.assertIn("--cov baked into pytest addopts", r1.stderr)
+            self.assertIn("no coverage configuration found", r1.stderr)
+
+            root2 = Path(tmp) / "zero_gate"
+            root2.mkdir()
+            (root2 / "pyproject.toml").write_text(
+                '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n'
+                '[tool.coverage.run]\nbranch = true\n'
+                '[tool.coverage.report]\nfail_under = 0\n',
+                encoding="utf-8",
+            )
+            r2 = _run_script(SCRIPTS["check_test_config"], "--root", str(root2), "--strict")
+            self.assertEqual(r2.returncode, 1)
+            self.assertIn("fail_under = 0", r2.stderr)
+
+    def test_check_supply_chain_renovate_dep_audit_per_ecosystem_and_dockerfile(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. Renovate + dep-audit workflow + hardened Dockerfile
+            r1 = Path(tmp) / "renovate_app"
+            (r1 / ".github" / "workflows").mkdir(parents=True)
+            (r1 / "renovate.json").write_text('{"extends": ["config:recommended"]}\n', encoding="utf-8")
+            (r1 / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+            (r1 / "SECURITY.md").write_text("# Security\n", encoding="utf-8")
+            (r1 / ".dockerignore").write_text(".git\n.env\n", encoding="utf-8")
+            (r1 / "Dockerfile").write_text(
+                "FROM python:3.13-slim@sha256:" + ("a" * 64) + "\nUSER appuser\n",
+                encoding="utf-8",
+            )
+            (r1 / ".github" / "workflows" / "dep-audit.yml").write_text(
+                "name: dep-audit\non: [pull_request]\njobs:\n  a:\n    steps:\n      - run: uvx --from pip-audit==2.9.0 pip-audit -r req.txt\n",
+                encoding="utf-8",
+            )
+            res1 = _run_script(SCRIPTS["check_supply_chain"], "--root", str(r1))
+            self.assertNotIn("FAIL dependabot-config", res1.stdout)
+            self.assertIn("PASS dependency-updates: Renovate config", res1.stdout)
+            self.assertIn("PASS dep-audit:", res1.stdout)
+            self.assertIn("PASS dockerfile-user:", res1.stdout)
+            self.assertIn("PASS dockerfile-base-pin:", res1.stdout)
+            self.assertIn("PASS dockerignore:", res1.stdout)
+
+            # 2. Per-ecosystem cooldown/groups + unhardened Dockerfile
+            r2 = Path(tmp) / "partial_dep"
+            (r2 / ".github").mkdir(parents=True)
+            (r2 / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+            (r2 / ".github" / "dependabot.yml").write_text(
+                "version: 2\nupdates:\n"
+                "  - package-ecosystem: uv\n    directory: /\n    cooldown:\n      default-days: 7\n    groups:\n      all:\n        patterns: ['*']\n"
+                "  - package-ecosystem: github-actions\n    directory: /\n",
+                encoding="utf-8",
+            )
+            (r2 / "Dockerfile").write_text("FROM python:3.13-slim\nCMD ['python']\n", encoding="utf-8")
+            res2 = _run_script(SCRIPTS["check_supply_chain"], "--root", str(r2))
+            self.assertIn("WARN dependabot-cooldown: cooldown missing on ecosystem block(s): github-actions", res2.stdout)
+            self.assertIn("WARN dependabot-groups: groups missing on ecosystem block(s): github-actions", res2.stdout)
+            self.assertIn("WARN dockerfile-user:", res2.stdout)
+            self.assertIn("WARN dockerignore:", res2.stdout)
+            self.assertIn("NOTE dockerfile-base-pin:", res2.stdout)
+
+    def test_check_guardrails_python_return1_ruff_stop_hook_and_stderr_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            claude = root / ".claude"
+            hooks = claude / "hooks"
+            hooks.mkdir(parents=True)
+            (root / ".gitignore").write_text(".claude/settings.local.json\n", encoding="utf-8")
+            (root / "AGENTS.md").write_text("# Rules\n", encoding="utf-8")
+            (root / ".pre-commit-config.yaml").write_text("repos: []\n", encoding="utf-8")
+            # Python PreToolUse hook containing `return 1` in a helper function must NOT false-positive
+            (hooks / "pre.py").write_text("def count():\n    return 1\n", encoding="utf-8")
+            # Stop hook running ruff & pytest with stop_hook_active guard must NOT false-warn on literal pre-commit
+            (hooks / "stop.py").write_text(
+                "import sys\n# checks stop_hook_active then runs ruff and pytest\n",
+                encoding="utf-8",
+            )
+            (claude / "settings.json").write_text(
+                '{"hooks":{'
+                '"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"python3 $CLAUDE_PROJECT_DIR/.claude/hooks/pre.py"}]}],'
+                '"Stop":[{"hooks":[{"type":"command","command":"python3 $CLAUDE_PROJECT_DIR/.claude/hooks/stop.py"}]}]'
+                "}}\n",
+                encoding="utf-8",
+            )
+            res_ok = _run_script(SCRIPTS["check_guardrails"], "--root", str(root), "--strict")
+            self.assertEqual(res_ok.returncode, 0, f"stdout:\n{res_ok.stdout}\nstderr:\n{res_ok.stderr}")
+            self.assertNotIn("exit code 1 does NOT block", res_ok.stdout)
+            self.assertNotIn("parity gap", res_ok.stdout)
+
+            # ERROR lines must route to stderr (not stdout)
+            (claude / "settings.json").write_text('{"hooks":{"NotAnEvent":[]}}\n', encoding="utf-8")
+            res_err = _run_script(SCRIPTS["check_guardrails"], "--root", str(root))
+            self.assertEqual(res_err.returncode, 1)
+            self.assertIn("ERROR", res_err.stderr)
+            self.assertNotIn("ERROR", res_err.stdout)
+
+    def test_post_audit_script_hardening_fixes(self) -> None:
+        import re
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # M-04: multi-stage Dockerfile USER bypass & stage alias handling in check_supply_chain.py
+            r_df = Path(tmp) / "multistage"
+            (r_df / ".github").mkdir(parents=True)
+            (r_df / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+            (r_df / ".dockerignore").write_text(".git\n.env\n", encoding="utf-8")
+            (r_df / "Dockerfile").write_text(
+                "FROM python:3.13-slim@sha256:" + ("a" * 64) + " AS builder\n"
+                "USER appuser\n"
+                "FROM builder AS runtime\n"
+                'CMD ["python"]\n',
+                encoding="utf-8",
+            )
+            res_df = _run_script(SCRIPTS["check_supply_chain"], "--root", str(r_df))
+            self.assertIn("WARN dockerfile-user:", res_df.stdout)
+            self.assertIn("PASS dockerfile-base-pin:", res_df.stdout)
+
+            # USER 0:1000 in final stage must still trigger WARN dockerfile-user
+            (r_df / "Dockerfile").write_text(
+                "FROM python:3.13-slim@sha256:" + ("a" * 64) + " AS runtime\n"
+                "USER 0:1000\n",
+                encoding="utf-8",
+            )
+            res_uid0 = _run_script(SCRIPTS["check_supply_chain"], "--root", str(r_df))
+            self.assertIn("WARN dockerfile-user:", res_uid0.stdout)
+
+            # M-05: dependabot.yml template from dependabot-and-cooldowns.md must pass check_supply_chain
+            dep_doc = (
+                REPO_ROOT / "skills/08-security/python-supply-chain-security/references/dependabot-and-cooldowns.md"
+            ).read_text(encoding="utf-8")
+            m = re.search(r"```yaml\n(.*?)```", dep_doc, re.DOTALL)
+            self.assertIsNotNone(m)
+            assert m is not None
+            (r_df / ".github" / "dependabot.yml").write_text(m.group(1), encoding="utf-8")
+            res_dep = _run_script(SCRIPTS["check_supply_chain"], "--root", str(r_df))
+            self.assertNotIn("WARN dependabot-groups", res_dep.stdout)
+            self.assertNotIn("WARN dependabot-cooldown", res_dep.stdout)
+
+            # M-06: check_test_config.py warns on --cov in addopts with no coverage table and on nan
+            r_tc = Path(tmp) / "cov_addopts"
+            r_tc.mkdir()
+            (r_tc / "pyproject.toml").write_text(
+                '[tool.pytest.ini_options]\naddopts = ["--cov=app"]\n',
+                encoding="utf-8",
+            )
+            res_tc = _run_script(SCRIPTS["check_test_config"], "--root", str(r_tc), "--strict")
+            self.assertEqual(res_tc.returncode, 1)
+            self.assertIn("without a positive coverage gate", res_tc.stderr)
+
+            (r_tc / "pyproject.toml").write_text(
+                '[tool.pytest.ini_options]\naddopts = ["--cov=app", "--cov-fail-under=nan"]\n',
+                encoding="utf-8",
+            )
+            res_nan = _run_script(SCRIPTS["check_test_config"], "--root", str(r_tc), "--strict")
+            self.assertEqual(res_nan.returncode, 1)
+            self.assertIn("disables coverage enforcement", res_nan.stderr)
+
+            # M-07: check_workflows.py catches unpinned sibling `uses:` right after `- run: |`
+            r_wf = Path(tmp) / "wf_block"
+            (r_wf / ".github" / "workflows").mkdir(parents=True)
+            (r_wf / ".github" / "workflows" / "ci.yml").write_text(
+                "name: CI\n"
+                "on: [push]\n"
+                "permissions: {}\n"
+                "jobs:\n"
+                "  test:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    permissions:\n"
+                "      contents: read\n"
+                "    steps:\n"
+                "      - run: |\n"
+                "          echo hi\n"
+                "        uses: actions/checkout@v4\n",
+                encoding="utf-8",
+            )
+            res_wf = _run_script(SCRIPTS["check_workflows"], "--repo", str(r_wf))
+            self.assertEqual(res_wf.returncode, 1)
+            self.assertIn("E001", res_wf.stderr)
+
+            # L-04: check_ruff_config.py warns when select=["ALL"] is paired with ignore=["S"]
+            r_rf = Path(tmp) / "ruff_ignore_s"
+            r_rf.mkdir()
+            (r_rf / "pyproject.toml").write_text(
+                '[tool.ruff.lint]\nselect = ["ALL"]\nignore = ["S"]\n',
+                encoding="utf-8",
+            )
+            res_rf = _run_script(SCRIPTS["check_ruff_config"], "--root", str(r_rf), "--strict")
+            self.assertEqual(res_rf.returncode, 1)
+            self.assertIn('disables or omits "S"', res_rf.stderr)
 
 
 if __name__ == "__main__":

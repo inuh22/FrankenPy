@@ -13,8 +13,16 @@
 ## Pydantic v2 & SQLAlchemy 2.x Boundary Patterns
 
 ```python
+from enum import StrEnum
+
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
+
+
+class PlanTier(StrEnum):
+    FREE = "free"
+    PRO = "pro"
+    ENTERPRISE = "enterprise"
 
 
 class Base(DeclarativeBase):
@@ -31,14 +39,14 @@ class CustomerRow(Base):
 class CustomerIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=120)
-    plan: str = Field(pattern=r"^(free|pro|enterprise)$")
+    plan: PlanTier
 
 
 class CustomerOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     name: str
-    plan: str
+    plan: PlanTier
 
 
 def load_customer(session: Session, customer_id: str) -> CustomerOut | None:
@@ -47,6 +55,8 @@ def load_customer(session: Session, customer_id: str) -> CustomerOut | None:
         return None
     return CustomerOut.model_validate(record)  # Pydantic v2, never .from_orm()
 ```
+
+- **Money & decimal arithmetic:** Use `decimal.Decimal` (or integer minor units like `amount_cents: int` paired with currency code) for prices, balances, and tax calculations — never binary `float`.
 
 ## Public API & Docstring Standards
 

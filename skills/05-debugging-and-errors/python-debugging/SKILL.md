@@ -40,21 +40,35 @@ production structured logging/metrics/tracing in
 
 ## 2. Python Diagnostic Toolkit
 
-- **Interactive & live-process debugging:** `pytest --pdb`, `breakpoint()`
-  (remove all `breakpoint()` calls before commit — Ruff `T100` catches strays);
-  on **Python 3.14+**, attach safely to live processes with `python3 -m pdb -p <PID>`
-  (PEP 768) and inspect running asyncio task trees with `python3 -m asyncio ps <PID>`.
-- **Hangs & deadlocks:** Run with `python3 -X faulthandler` or register
-  `faulthandler.register(signal.SIGUSR1)` (POSIX-only — guard with
-  `if hasattr(signal, "SIGUSR1"):` so Windows does not raise `AttributeError`)
-  to dump all thread stack traces on demand.
-- **Asyncio stalls:** Run with `PYTHONASYNCIODEBUG=1` to flag unawaited
-  coroutines and callbacks blocking the event loop > 100 ms; inspect live tasks
-  via `asyncio.all_tasks()`.
+- **Interactive debugging (halts execution — local/staging ONLY):**
+  `pytest --pdb`, `breakpoint()` (remove all `breakpoint()` calls before commit
+  — Ruff `T100` catches strays), and on **Python 3.14+**,
+  `python3 -m pdb -p <PID>` (PEP 768 — pauses the target process, so **never**
+  attach `pdb -p` to a live production web worker handling user traffic).
+- **Non-halting live inspection (safe for production diagnostics):**
+  - On **Python 3.14+**, inspect running asyncio task trees without stopping
+    the event loop via `python3 -m asyncio ps <PID>` and
+    `python3 -m asyncio pstree <PID>`.
+  - Run with `python3 -X faulthandler` or register
+    `faulthandler.register(signal.SIGUSR1)` (POSIX-only — guard with
+    `if hasattr(signal, "SIGUSR1"):` so Windows does not raise `AttributeError`)
+    to dump all thread stack traces on demand.
+- **Asyncio stalls:** Run with `PYTHONASYNCIODEBUG=1` in dev/staging to flag
+  unawaited coroutines and callbacks blocking the event loop > 100 ms; inspect
+  live tasks via `asyncio.all_tasks()`.
 - **Regression hunting:** Use `git bisect run pytest tests/test_repro.py` to
   pinpoint the exact commit that introduced a regression.
 
-## 3. Secret-Safe Boundary Diagnostics (SEC-13 Remediation)
+## 3. Common Python Web Failure Signatures
+
+| Symptom / Exception | Typical Root Cause | First Diagnostic Check |
+| --- | --- | --- |
+| `sqlalchemy.exc.MissingGreenlet` | Lazy relationship or expired attribute accessed inside `async def` | Check `expire_on_commit=False` on `async_sessionmaker` and `selectinload()` / `lazy="raise"` |
+| `asyncpg.exceptions.InvalidSQLStatementNameError` or `DuplicatePreparedStatementError` | `asyncpg` prepared statements colliding behind PgBouncer transaction pooling | Set `connect_args={"statement_cache_size": 0}` on `create_async_engine` |
+| Random SSL / `server closed the connection unexpectedly` under Gunicorn | `preload_app = True` created DB/Redis pools **before** `fork()` | Disable `preload_app` or initialize/dispose pools inside `post_fork` hook |
+| `SynchronousOnlyOperation` in Django async view | Sync ORM query evaluated directly inside `async def` | Switch to async ORM (`aget`/`afilter`/`async for`) or `sync_to_async` |
+
+## 4. Secret-Safe Boundary Diagnostics
 
 **Never** dump raw `os.environ`, HTTP `Authorization`/`Cookie` headers, tokens,
 or PII to stdout, stderr, or log files during debugging. Check **presence

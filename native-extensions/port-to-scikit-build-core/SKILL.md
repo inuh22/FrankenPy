@@ -301,7 +301,7 @@ Python versions, `test-requires`, and an audit gate (e.g. `abi3audit` for abi3
 wheels, `auditwheel`/`delocate` for manylinux/macOS). CMake caching + `ccache`
 still applies inside the CI containers. For the publish/release half — building
 wheels from the sdist, Trusted Publishing to PyPI, hardened permissions — see
-[`python-release-pipeline`](../../skills/07-tooling-and-packaging/python-release-pipeline/SKILL.md).
+[`python-release-pipeline`](../../extensions/python-release-pipeline/SKILL.md).
 
 ## 11. Verify and delete the old build
 

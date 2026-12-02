@@ -6,6 +6,9 @@
 # counter per main() call, and verified read-only Python 3.11+ compatibility.
 """Verify a PEP 561 py.typed marker exists in the source package AND in built artifacts.
 
+Applicability: Publishable Python libraries only — skip for deployed web apps
+(`[tool.uv] package = false`).
+
 Read-only: this script never creates, modifies, or deletes anything. Build the
 artifacts first (`uv build` or `python -m build`), then run:
 

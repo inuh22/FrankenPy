@@ -20,14 +20,18 @@ storms or duplicate side effects. Read
 policies live in
 [python-security-logging-and-errors](../../08-security/python-security-logging-and-errors/SKILL.md);
 `asyncio` cancellation semantics in
-[python-async-concurrency](../../03-async/python-async-concurrency/SKILL.md).
+[python-async-concurrency](../../03-async/python-async-concurrency/SKILL.md);
+root-cause debugging and crash triage in
+[python-debugging](../python-debugging/SKILL.md).
 
 ## 1. Exception Hierarchies, Chaining & Deterministic Cleanup
 
 - **Structured domain exceptions:** Inherit application exceptions from a
   single project root (`AppError(Exception)`) with focused subclasses
-  (`ValidationError`, `NotFoundError`, `ConflictError`, `TransientUpstreamError`)
-  so callers handle explicit exception types instead of parsing error strings.
+  (`DomainValidationError`, `ResourceNotFoundError`, `ConflictError`,
+  `TransientUpstreamError` — avoiding naming collisions with Pydantic's or
+  Django's `ValidationError`) so global FastAPI/DRF exception handlers map
+  domain failures cleanly to HTTP statuses (`422`/`404`/`409`/`503`).
 - **Explicit exception chaining (PEP 3134):** Always preserve root causes with
   `raise DomainError("...") from exc` when translating exceptions across layer
   boundaries; use `from None` only when deliberately concealing sensitive
@@ -35,16 +39,25 @@ policies live in
 - **Never enforce runtime or security checks with `assert`:** Per the official
   Python Language Reference, `python -O` removes `assert` statements; raise
   `ValueError` or `PermissionError` for real validation and authorization.
-- **Deterministic rollback & cleanup:** Manage handles and partial state via
-  context managers (`with` / `contextlib.ExitStack`, returning `typing.Self`
-  from `__enter__`). Never leak raw `str(exc)` or tracebacks to untrusted
-  clients (see
+- **Deterministic rollback, graceful shutdown & cleanup:** Manage handles and
+  partial state via context managers (`with` / `contextlib.ExitStack`,
+  returning `typing.Self` from `__enter__`). Honor `SIGTERM` in web servers and
+  workers (finish in-flight requests inside `--graceful-timeout` and close pools
+  in FastAPI `lifespan` teardown). Never leak raw `str(exc)` or tracebacks to
+  untrusted clients (see
   [python-security-logging-and-errors](../../08-security/python-security-logging-and-errors/SKILL.md)).
 
-## 2. Safe Retries, Timeouts & Idempotency (TC-08 Remediation)
+## 2. Safe Retries, Timeouts & Idempotency (Interactive HTTP vs. Background Workers)
 
 - **Always set explicit timeouts** on every outbound HTTP, RPC, DB, and
   subprocess call.
+- **Match retry budgets to the caller context:**
+  - **Interactive web request path (FastAPI/Django):** Keep total retry budget
+    tight (**≤ 2–5 s**, `stop_after_attempt(2)` or fail fast) so slow upstreams
+    never exhaust web-worker pools or trip load-balancer timeouts.
+  - **Background workers (Celery/Dramatiq/Arq):** Use longer exponential backoff
+    + jitter (`stop_after_attempt(4) | stop_after_delay(30)` or broker retries)
+    paired with a dead-letter queue (DLQ).
 - **Retry ONLY transient failures:** Explicitly allowlist transient exceptions
   (`httpx.TimeoutException`, `httpx.ConnectError`, HTTP 429/502/503/504) with
   `tenacity` **exponential backoff + random jitter** and bounded max attempts.
@@ -71,6 +84,7 @@ class TransientUpstreamError(AppError):
     """Raised on retryable 5xx / 429 / network failures."""
 
 
+# Background-worker budget (for interactive HTTP routes, cap total delay to <= 3-5s or fail fast):
 @retry(
     retry=retry_if_exception_type((httpx.TimeoutException, httpx.ConnectError, TransientUpstreamError)),
     stop=stop_after_attempt(4) | stop_after_delay(30),
@@ -91,12 +105,17 @@ def submit_charge(client: httpx.Client, *, idempotency_key: str, payload: dict[s
     return resp.json()
 ```
 
-## 3. Stability Patterns for Production Systems
+## 3. Advanced Stability Patterns (Multi-Dependency / High-Concurrency Services)
+
+Skip custom circuit breakers for ordinary single-DB CRUD web apps (explicit
+timeouts + pool limits are enough). Escalate to these patterns when integrating
+multiple flaky external upstreams under high concurrency:
 
 - **Circuit breakers:** Short-circuit calls to an unhealthy dependency after N
   consecutive failures, probe half-open after a cooldown, and fail fast.
-- **Bulkheads:** Isolate connection pools and worker concurrency per downstream
-  dependency so one slow upstream cannot starve the entire service.
+- **Bulkheads:** Isolate connection pools (`httpx.Limits`) and worker
+  concurrency (`asyncio.Semaphore`) per downstream dependency so one slow
+  upstream cannot starve the entire service.
 - **Partial-failure batch reporting:** Return explicit `BatchResult(succeeded=[...], failed=[...])`
   dataclasses rather than silently dropping items or aborting a 10,000-item
   batch on item #9,999.

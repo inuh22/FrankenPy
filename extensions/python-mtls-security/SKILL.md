@@ -5,7 +5,9 @@ description: >-
   hardened ssl.create_default_context (TLS 1.2+/1.3, CERT_REQUIRED, hostname
   verification), httpx client-certificate auth, uvicorn/gunicorn mTLS servers,
   truststore OS CA integration, short-lived certificate rotation, and
-  production service-mesh / cert-manager / SPIFFE overview.
+  production service-mesh / cert-manager / SPIFFE overview. Use when configuring
+  service-to-service mutual TLS, client certificate verification, or SPIFFE/mesh
+  workload identity in Python.
 ---
 
 # Python Mutual TLS (mTLS) Security
@@ -17,7 +19,7 @@ first.
 
 **Boundaries:** General cryptography auditing, weak-cipher scanning, and FIPS
 140-3 binary/module inspection live in
-[python-crypto-and-fips-audit](../../skills/08-security/python-crypto-and-fips-audit/SKILL.md);
+[python-fips-140-3-audit](../python-fips-140-3-audit/SKILL.md);
 application-level OAuth2/JWT auth in
 [python-auth-and-access-control](../../skills/08-security/python-auth-and-access-control/SKILL.md).
 
@@ -49,14 +51,16 @@ def build_mtls_client(
         verify=ctx,
         timeout=httpx.Timeout(5.0, connect=2.0),
         follow_redirects=False,
+        trust_env=False,
     )
 ```
 
+For async ASGI services (FastAPI/Starlette), return `httpx.AsyncClient(verify=ctx, timeout=..., follow_redirects=False, trust_env=False)` scoped to application lifespan so the event loop never blocks.
 Never disable verification (`verify=False`, `CERT_NONE`, `check_hostname=False`)
 in production or staging. *(FIPS / RHEL crypto-policies note: on hosts governed
 by `/etc/crypto-policies`, omit hardcoded `ctx.minimum_version` / cipher-list
 overrides and rely on system defaults via `truststore`; see
-[python-crypto-and-fips-audit](../../skills/08-security/python-crypto-and-fips-audit/SKILL.md).)*
+[python-fips-140-3-audit](../python-fips-140-3-audit/SKILL.md).)*
 
 ## 2. Python mTLS Server (`ssl.Purpose.CLIENT_AUTH` / `uvicorn`)
 
@@ -96,7 +100,7 @@ identity, not authorization).
 - **Corporate / FIPS OS trust stores:** Prefer `truststore` (PEP-aligned OS
   trust store integration) over bundled `certifi` when running on managed Linux/
   macOS/Windows hosts with enterprise CAs or FIPS crypto-policies (see
-  [python-crypto-and-fips-audit](../../skills/08-security/python-crypto-and-fips-audit/SKILL.md)).
+  [python-fips-140-3-audit](../python-fips-140-3-audit/SKILL.md)).
 - **Short-lived certs (hours, not years):** Automate rotation via **cert-manager**,
   **HashiCorp Vault PKI**, or **SPIFFE/SPIRE** (SVIDs), and reload `SSLContext`
   on file rotation without restarting workers.

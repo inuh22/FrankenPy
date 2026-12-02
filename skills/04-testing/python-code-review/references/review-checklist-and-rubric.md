@@ -10,11 +10,12 @@
 
 ## High-Yield Diff Audit Questions
 
-1. **Trust boundary:** Does any untrusted input reach SQL, filesystem paths, subprocesses, YAML/pickle, URLs, or templates without validation?
-2. **Auth & tenancy:** Does every new endpoint/query scope by authenticated `tenant_id`/`owner_id`?
-3. **Async & concurrency:** Any blocking I/O (`requests`, `time.sleep`, sync DB) inside `async def`? Any unbounded `asyncio.gather()`? Any `CancelledError` swallowed?
-4. **Error handling:** Any `except Exception: pass`, missing `raise ... from exc`, or leaked `str(exc)` in HTTP responses?
-5. **Test-gap diff audit:** For every changed `if`/`else`, exception branch, and endpoint in the diff, is there a matching positive **and** negative test?
+1. **Trust boundary:** Does any untrusted input reach SQL, filesystem paths, subprocesses, YAML/pickle, URLs, or templates without validation (Pydantic `extra="forbid"`, explicit DRF `fields` — never `fields = "__all__"`)?
+2. **Auth & tenancy:** Does every new endpoint/query scope by authenticated `tenant_id`/`owner_id` (including DRF `get_queryset()`, not only `has_object_permission()`)?
+3. **Async & concurrency:** Any blocking I/O (`requests`, `time.sleep`, sync DB) inside `async def`? Any FastAPI request DB session passed into `BackgroundTasks`? Any unbounded `asyncio.gather()` or swallowed `CancelledError`?
+4. **Transactions & migrations:** Are multi-step mutations wrapped in `transaction.atomic()` / `session.begin()`, external side effects deferred to `transaction.on_commit()`, and large-table indexes created `CONCURRENTLY` with `lock_timeout`?
+5. **Error handling:** Any `except Exception: pass`, missing `raise ... from exc`, or leaked `str(exc)` in HTTP responses?
+6. **Test-gap diff audit:** For every changed `if`/`else`, exception branch, and endpoint in the diff, is there a matching positive **and** negative test?
 
 ## Constructive Finding Format
 

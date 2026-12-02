@@ -1,5 +1,7 @@
 # Shipping PEP 561 `py.typed`, Stub Generation, and Verification
 
+> **Applicability:** Publishable Python libraries only — deployed web apps (`[tool.uv] package = false`) do not need `py.typed` or `check_py_typed.py`.
+
 ## 1. PEP 561 `py.typed` Marker
 
 Without `src/<pkg>/py.typed`, PEP 561 type checkers treat your entire installed package as `Any`, silently disabling consumer type checking.

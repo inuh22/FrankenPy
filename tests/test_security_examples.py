@@ -183,18 +183,20 @@ def _spoof_zip_declared_size(zip_path: Path, spoofed_size: int) -> None:
 
 
 class TestF04SSRFSafeFetchJson(unittest.TestCase):
-    """Verify F-04 streaming size enforcement and SSRF validation."""
+    """Verify F-04 streaming size enforcement and SSRF validation (canonical reference per D-03)."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.skill_code = _extract_code_block(SSRF_SKILL, "def safe_fetch_json(")
         cls.ref_code = _extract_code_block(SSRF_REF, "def safe_fetch_json(")
         cls.ns = _load_namespace(cls.ref_code, extra_modules={"httpx": _build_fake_httpx()})
         cls.safe_fetch_json = staticmethod(cls.ns["safe_fetch_json"])  # type: ignore[arg-type]
         cls.validate_outbound_url = staticmethod(cls.ns["validate_outbound_url"])  # type: ignore[arg-type]
 
-    def test_skill_and_reference_ssrf_implementations_match(self) -> None:
-        self.assertEqual(self.skill_code.strip(), self.ref_code.strip())
+    def test_ssrf_implementation_is_deduplicated_to_canonical_reference(self) -> None:
+        skill_text = SSRF_SKILL.read_text(encoding="utf-8")
+        self.assertNotIn("def safe_fetch_json(", skill_text)
+        self.assertNotIn("def validate_outbound_url(", skill_text)
+        self.assertIn("references/ssrf-redirects-and-headers.md", skill_text)
 
     def test_valid_json_with_content_length(self) -> None:
         payload = json.dumps({"ok": True, "items": [1, 2, 3]}).encode("utf-8")
@@ -352,19 +354,20 @@ class TestF04SSRFSafeFetchJson(unittest.TestCase):
 
 
 class TestF05ArchiveExtraction(unittest.TestCase):
-    """Verify F-05 TAR and ZIP extraction examples in both SKILL.md and reference."""
+    """Verify F-05 TAR and ZIP extraction in canonical reference (D-03 deduplicated)."""
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.skill_code = _extract_code_block(SECURE_CODING_SKILL, "def safe_extract_tar(")
         cls.ref_code = _extract_code_block(ARCHIVE_REF, "def safe_extract_tar(")
         cls.implementations = [
-            ("SKILL.md", _load_namespace(cls.skill_code)),
             ("file-handling-and-zip-slip.md", _load_namespace(cls.ref_code)),
         ]
 
-    def test_skill_and_reference_implementations_match(self) -> None:
-        self.assertEqual(self.skill_code.strip(), self.ref_code.strip())
+    def test_archive_extraction_is_deduplicated_to_canonical_reference(self) -> None:
+        skill_text = SECURE_CODING_SKILL.read_text(encoding="utf-8")
+        self.assertNotIn("def safe_extract_tar(", skill_text)
+        self.assertNotIn("def safe_extract_zip(", skill_text)
+        self.assertIn("references/file-handling-and-zip-slip.md", skill_text)
 
     def test_safe_extract_tar_valid_including_dot_dir(self) -> None:
         for label, ns in self.implementations:
@@ -792,21 +795,20 @@ class TestSecurityRedactorsAndPathContainment(unittest.TestCase):
         obs_text = obs_skill.read_text(encoding="utf-8")
         self.assertLess(
             obs_text.index("structlog.processors.format_exc_info"),
-            obs_text.index("redact_sensitive,"),
-            "python-observability/SKILL.md must run redact_sensitive AFTER format_exc_info",
+            obs_text.index("redact_sensitive_fields,"),
+            "python-observability/SKILL.md must run redact_sensitive_fields AFTER format_exc_info",
         )
+        # D-03 deduplication guards: canonical redactor lives only in python-security-logging-and-errors/SKILL.md.
+        self.assertNotIn("def redact_sensitive(", obs_text)
+        self.assertIn("python-security-logging-and-errors/SKILL.md", obs_text)
+        logging_ref_text = LOGGING_REF.read_text(encoding="utf-8")
+        self.assertNotIn("def redact_security_processor(", logging_ref_text)
+        self.assertIn("redact_sensitive_fields", logging_ref_text)
+        self.assertIn("../SKILL.md", logging_ref_text)
 
-        fake_structlog = types.ModuleType("structlog")
         skill_ns = _load_namespace(_extract_code_block(LOGGING_SKILL, "def redact_sensitive_fields("))
-        ref_ns = _load_namespace(_extract_code_block(LOGGING_REF, "def redact_security_processor("))
-        obs_ns = _load_namespace(
-            _extract_code_block(obs_skill, "def redact_sensitive("),
-            extra_modules={"structlog": fake_structlog},
-        )
         processors = [
             ("python-security-logging-and-errors/SKILL.md", skill_ns["redact_sensitive_fields"]),
-            ("audit-events-and-redaction.md", ref_ns["redact_security_processor"]),
-            ("python-observability/SKILL.md", obs_ns["redact_sensitive"]),
         ]
         for label, proc in processors:
             with self.subTest(source=label):
@@ -818,6 +820,10 @@ class TestSecurityRedactorsAndPathContainment(unittest.TestCase):
                     "db_password_v2": "pw2_infix",
                     "set-cookie": "sid=abc",
                     "set_cookie": "sid=xyz",
+                    "dob": "1990-01-01",
+                    "credit_card": "4111-1111-1111-1111",
+                    "card_number": "4111111111111111",
+                    "iban": "DE89370400440532013000",
                     "redis_dsn": "redis://:redissecret@redis:6379/0",
                     "err": _FakeExc("Bearer secret_exc_12345678\r\nFAKE_LOG"),
                     "exception": "Traceback (most recent call last):\nRuntimeError: Bearer secret_tb_12345678\x1b[31m",
@@ -831,6 +837,10 @@ class TestSecurityRedactorsAndPathContainment(unittest.TestCase):
                 self.assertEqual(scrubbed["db_password_v2"], "[REDACTED]")
                 self.assertEqual(scrubbed["set-cookie"], "[REDACTED]")
                 self.assertEqual(scrubbed["set_cookie"], "[REDACTED]")
+                self.assertEqual(scrubbed["dob"], "[REDACTED]")
+                self.assertEqual(scrubbed["credit_card"], "[REDACTED]")
+                self.assertEqual(scrubbed["card_number"], "[REDACTED]")
+                self.assertEqual(scrubbed["iban"], "[REDACTED]")
                 self.assertNotIn("redissecret", scrubbed["redis_dsn"])
                 self.assertNotIn("secret_exc_12345678", str(scrubbed["err"]))
                 self.assertNotIn("\r", str(scrubbed["err"]))
@@ -848,6 +858,10 @@ class TestSecurityRedactorsAndPathContainment(unittest.TestCase):
         ref_ns = _load_namespace(_extract_code_block(ARCHIVE_REF, "def safe_resolve_child("))
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
+            inside = base / "inside.txt"
+            inside.write_text("ok", encoding="utf-8")
+            link = base / "link.txt"
+            link.symlink_to(inside)
             for label, fn in (("SKILL.md", skill_ns["resolve_safe_path"]), ("file-handling-and-zip-slip.md", ref_ns["safe_resolve_child"])):
                 with self.subTest(source=label):
                     with self.assertRaises(PermissionError):
@@ -856,6 +870,15 @@ class TestSecurityRedactorsAndPathContainment(unittest.TestCase):
                         fn(base, "")
                     with self.assertRaises(ValueError):
                         fn(base, "a\x00b.txt")
+                    with self.assertRaises(ValueError):
+                        fn(base, str(inside.resolve()))
+                    with self.assertRaises(ValueError):
+                        fn(base, "/etc/passwd")
+                    with self.assertRaises(ValueError):
+                        fn(base, "C:\\Windows\\win.ini")
+                    with self.assertRaises(PermissionError):
+                        fn(base, "link.txt")
+                    self.assertEqual(fn(base, "inside.txt"), inside.resolve())
 
 
 class TestPhase2SecurityCompanionConsistency(unittest.TestCase):
@@ -904,9 +927,9 @@ class TestPhase2SecurityCompanionConsistency(unittest.TestCase):
         self.assertEqual(len(good.calls), 1)
 
     def test_redirect_sanitizers_reject_del_control_and_external_hosts(self) -> None:
-        skill_ns = _load_namespace(_extract_code_block(SSRF_SKILL, "def is_safe_relative_redirect("))
+        self.assertNotIn("def is_safe_relative_redirect(", SSRF_SKILL.read_text(encoding="utf-8"))
         ref_ns = _load_namespace(_extract_code_block(SSRF_REF, "def sanitize_redirect_path("))
-        is_safe = skill_ns["is_safe_relative_redirect"]
+        is_safe = ref_ns["is_safe_relative_redirect"]
         sanitize = ref_ns["sanitize_redirect_path"]
 
         for bad in ("/\x7fevil.com", "/\t/evil.com", "\r\n/ok", "//evil.com", "/\\evil.com", "https://evil.com"):
@@ -1025,8 +1048,11 @@ class TestPhase2SecurityCompanionConsistency(unittest.TestCase):
         self.assertFalse(ns["verify_password"](h, "x" * 2048))  # type: ignore[operator]
         self.assertTrue(ns["needs_rehash"]("$argon2id$old"))  # type: ignore[operator]
 
-        ref_ns = _load_namespace(_extract_code_block(auth_ref, "def verify_api_key("))
-        self.assertFalse(ref_ns["verify_api_key"]("secret-key", "café-non-ascii"))  # type: ignore[operator]
+        ref_ns = _load_namespace(_extract_code_block(auth_ref, "def verify_stored_api_key_hash("))
+        self.assertFalse(ref_ns["verify_stored_api_key_hash"]("secret-key", "café-non-ascii"))  # type: ignore[operator]
+        skill_api_ns = _load_namespace(_extract_code_block(auth_skill, "def verify_api_key("))
+        self.assertFalse(skill_api_ns["verify_api_key"](None, None))  # type: ignore[operator]
+        self.assertTrue(skill_api_ns["verify_api_key"]("k-123", "k-123"))  # type: ignore[operator]
 
     def test_background_jobs_companion_lease_claim_and_celery_config(self) -> None:
         bg_skill = (REPO_ROOT / "skills/03-async/python-background-jobs/SKILL.md").read_text(encoding="utf-8")
@@ -1049,7 +1075,7 @@ class TestPhase2SecurityCompanionConsistency(unittest.TestCase):
         self.assertIn("ServerErrorMiddleware", rfc_ref)
 
     def test_django_auth_companion_fail_closed_with_owner_check_and_pyjwt_crypto(self) -> None:
-        dj_ref = (REPO_ROOT / "extensions/django-expert/references/authentication.md").read_text(encoding="utf-8")
+        dj_ref = (REPO_ROOT / "skills/02-architecture/django-expert/references/authentication.md").read_text(encoding="utf-8")
         self.assertIn("PyJWT[crypto]", dj_ref)
 
         fake_rf = types.ModuleType("rest_framework")
@@ -1071,7 +1097,7 @@ class TestPhase2SecurityCompanionConsistency(unittest.TestCase):
         fake_rf.viewsets = _ViewSets  # type: ignore[attr-defined]
         ns = _load_namespace(
             _extract_code_block(
-                REPO_ROOT / "extensions/django-expert/references/authentication.md",
+                REPO_ROOT / "skills/02-architecture/django-expert/references/authentication.md",
                 "class ProductViewSet(",
             ),
             extra_modules={"rest_framework": fake_rf},
@@ -1197,21 +1223,828 @@ class TestP0RegressionGuards(unittest.TestCase):
         self.assertIn("if (!nb::register_module(m.ptr())) throw py::error_already_set();", api_map)
         self.assertNotIn("if (!nb::register_module(m.ptr())) return;", api_map)
 
+    def test_observability_pure_asgi_request_context_middleware(self) -> None:
+        import asyncio
+
+        obs_ref = REPO_ROOT / "skills/05-debugging-and-errors/python-observability/references/structlog-metrics-otel.md"
+        code = _extract_code_block(obs_ref, "class RequestContextMiddleware:")
+        bound_calls: list[dict[str, object]] = []
+        logged: list[tuple[str, dict[str, object]]] = []
+        clear_count = 0
+
+        class _FakeContextVars:
+            @staticmethod
+            def clear_contextvars() -> None:
+                nonlocal clear_count
+                clear_count += 1
+
+            @staticmethod
+            def bind_contextvars(**kw: object) -> None:
+                bound_calls.append(dict(kw))
+
+        class _FakeLogger:
+            def info(self, event: str, **kw: object) -> None:
+                logged.append((event, dict(kw)))
+
+        fake_structlog = types.ModuleType("structlog")
+        fake_structlog.contextvars = _FakeContextVars  # type: ignore[attr-defined]
+        fake_structlog.get_logger = lambda *a, **kw: _FakeLogger()  # type: ignore[attr-defined]
+        ns = _load_namespace(code, extra_modules={"structlog": fake_structlog})
+        RequestContextMiddleware = ns["RequestContextMiddleware"]
+
+        async def _inner(scope, receive, send) -> None:
+            scope["route"] = types.SimpleNamespace(path="/api/v1/items/{item_id}")
+            await send({"type": "http.response.start", "status": 201, "headers": []})
+            await send({"type": "http.response.body", "body": b"{}", "more_body": False})
+
+        sent: list[dict[str, object]] = []
+
+        async def _run() -> None:
+            mw = RequestContextMiddleware(_inner)  # type: ignore[operator]
+            scope = {
+                "type": "http",
+                "method": "POST",
+                "headers": [(b"x-request-id", b"bad\r\ninject")],
+            }
+            await mw(scope, lambda: None, lambda msg: sent.append(msg) or asyncio.sleep(0))
+
+        asyncio.run(_run())
+        hdrs = dict(sent[0]["headers"])  # type: ignore[arg-type]
+        self.assertRegex(hdrs[b"x-request-id"].decode("ascii"), r"^[A-Za-z0-9._-]{1,64}$")
+        self.assertTrue(any(c.get("route") == "/api/v1/items/{item_id}" for c in bound_calls))
+        self.assertEqual(logged, [("http_request_completed", {"status_code": 201})])
+        self.assertEqual(clear_count, 2)
+
     def test_secrets_config_avoids_forbid_with_shared_run_secrets_and_stays_in_sync(self) -> None:
-        skill_code = _extract_code_block(
-            REPO_ROOT / "skills/08-security/python-secrets-and-config-security/SKILL.md",
-            "class AppSettings(",
-        )
+        secrets_skill_text = (
+            REPO_ROOT / "skills/08-security/python-secrets-and-config-security/SKILL.md"
+        ).read_text(encoding="utf-8")
+        # D-03 deduplication guard: canonical AppSettings lives in references/pydantic-settings-and-secretstr.md.
+        self.assertNotIn("class AppSettings(", secrets_skill_text)
+        self.assertIn("references/pydantic-settings-and-secretstr.md", secrets_skill_text)
+
         ref_code = _extract_code_block(
             REPO_ROOT / "skills/08-security/python-secrets-and-config-security/references/pydantic-settings-and-secretstr.md",
             "class AppSettings(",
         )
-        for label, code in (("SKILL.md", skill_code), ("pydantic-settings-and-secretstr.md", ref_code)):
-            with self.subTest(source=label):
-                self.assertIn("env_file=None", code)
-                self.assertIn("frozen=True", code)
-                self.assertNotIn('secrets_dir="/run/secrets"', code)
-                self.assertNotIn("type: ignore[call-arg]", code)
+        self.assertIn("env_file=None", ref_code)
+        self.assertIn("frozen=True", ref_code)
+        self.assertIn("/run/secrets/myapp", ref_code)
+        self.assertNotIn('secrets_dir="/run/secrets"', ref_code)
+        self.assertNotIn("type: ignore[call-arg]", ref_code)
+
+
+class TestWebDevPhase1SecurityCorrections(unittest.TestCase):
+    """Phase 1 Web Development Focus P0 security regression tests (AC-1.1, AC-1.2, AC-1.3)."""
+
+    def test_django_viewset_scopes_private_queryset_and_documents_detail_only_object_perms(self) -> None:
+        import sys
+
+        dj_skill = REPO_ROOT / "skills/02-architecture/django-expert/SKILL.md"
+        dj_ref = REPO_ROOT / "skills/02-architecture/django-expert/references/authentication.md"
+        ref_text = dj_ref.read_text(encoding="utf-8")
+
+        # AC-1.1: SIMPLE_JWT must enforce ISSUER and AUDIENCE, and auth ref must document detail-only object perms.
+        self.assertIn('"ISSUER":', ref_text)
+        self.assertIn('"AUDIENCE":', ref_text)
+        self.assertIn("only", ref_text)
+        self.assertIn("get_object()", ref_text)
+        self.assertIn("detail=False", ref_text)
+        self.assertNotIn("create, and custom @action endpoints)\n            # fails closed with authentication and object-ownership enforcement", ref_text)
+
+        # Execute TenantOrderViewSet from django-expert/SKILL.md to prove tenant queryset scoping & perform_create.
+        fake_rf = types.ModuleType("rest_framework")
+
+        class _BasePerm:
+            pass
+
+        class _Perms:
+            BasePermission = _BasePerm
+            SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+            IsAuthenticated = type("IsAuthenticated", (), {})
+            IsAuthenticatedOrReadOnly = type("IsAuthenticatedOrReadOnly", (), {})
+
+        class _ViewSets:
+            ModelViewSet = object
+
+        fake_rf.permissions = _Perms  # type: ignore[attr-defined]
+        fake_rf.viewsets = _ViewSets  # type: ignore[attr-defined]
+
+        code = _extract_code_block(dj_skill, "class TenantOrderViewSet(")
+        filter_calls: list[dict[str, object]] = []
+        save_calls: list[dict[str, object]] = []
+
+        class _FakeQS:
+            def select_related(self, *_args: object) -> "_FakeQS":
+                return self
+
+            def filter(self, **kwargs: object) -> "_FakeQS":
+                filter_calls.append(dict(kwargs))
+                return self
+
+            def all(self) -> "_FakeQS":
+                return self
+
+        ns: dict[str, object] = {
+            "ArticleSerializer": object,
+            "OrderSerializer": object,
+            "Article": types.SimpleNamespace(objects=_FakeQS()),
+            "Order": types.SimpleNamespace(objects=_FakeQS()),
+        }
+        with mock.patch.dict(sys.modules, {"rest_framework": fake_rf}):
+            exec(compile(code, "<django_skill>", "exec"), ns)
+
+        view = ns["TenantOrderViewSet"]()  # type: ignore[operator]
+        user = types.SimpleNamespace(id=7, tenant_id="tenant-alpha", is_authenticated=True)
+        view.request = types.SimpleNamespace(user=user)
+        view.get_queryset()
+        self.assertEqual(filter_calls, [{"tenant_id": "tenant-alpha"}])
+
+        serializer = types.SimpleNamespace(save=lambda **kw: save_calls.append(dict(kw)))
+        view.perform_create(serializer)
+        self.assertEqual(save_calls, [{"author": user, "tenant_id": "tenant-alpha"}])
+
+    def test_csrf_helper_blocks_cross_site_and_mismatched_tokens(self) -> None:
+        auth_skill = REPO_ROOT / "skills/08-security/python-auth-and-access-control/SKILL.md"
+        auth_ref = REPO_ROOT / "skills/08-security/python-auth-and-access-control/references/sessions-rbac-and-revalidation.md"
+
+        skill_text = auth_skill.read_text(encoding="utf-8")
+        self.assertIn("CSRF", skill_text.split("---", 2)[1])
+        self.assertIn("CSRF_TRUSTED_ORIGINS", skill_text)
+
+        ns = _load_namespace(_extract_code_block(auth_ref, "def verify_csrf_request("))
+        verify_csrf = ns["verify_csrf_request"]
+        allowed = frozenset({"https://app.example.com"})
+
+        # Safe methods pass without CSRF tokens
+        for safe in ("GET", "HEAD", "OPTIONS"):
+            self.assertTrue(
+                verify_csrf(
+                    method=safe,
+                    origin=None,
+                    sec_fetch_site=None,
+                    expected_token=None,
+                    provided_token=None,
+                    allowed_origins=allowed,
+                )  # type: ignore[operator]
+            )
+
+        # Valid same-origin POST with matching token passes
+        self.assertTrue(
+            verify_csrf(
+                method="POST",
+                origin="https://app.example.com",
+                sec_fetch_site="same-origin",
+                expected_token="tok-abc-123",
+                provided_token="tok-abc-123",
+                allowed_origins=allowed,
+            )  # type: ignore[operator]
+        )
+
+        # Cross-site, same-site subdomain, untrusted/missing origin, empty allowlist, or bad/missing token MUST fail
+        bad_cases = [
+            dict(origin="https://app.example.com", sec_fetch_site="cross-site", expected_token="t", provided_token="t", allowed_origins=allowed),
+            dict(origin="https://app.example.com", sec_fetch_site="same-site", expected_token="t", provided_token="t", allowed_origins=allowed),
+            dict(origin="https://evil.example.com", sec_fetch_site="same-origin", expected_token="t", provided_token="t", allowed_origins=allowed),
+            dict(origin=None, sec_fetch_site="same-origin", expected_token="t", provided_token="t", allowed_origins=allowed),
+            dict(origin="https://app.example.com", sec_fetch_site="same-origin", expected_token="t", provided_token="wrong", allowed_origins=allowed),
+            dict(origin="https://app.example.com", sec_fetch_site="same-origin", expected_token="t", provided_token=None, allowed_origins=allowed),
+            dict(origin="https://app.example.com", sec_fetch_site="same-origin", expected_token=None, provided_token="t", allowed_origins=allowed),
+            dict(origin="https://app.example.com", sec_fetch_site="same-origin", expected_token="t", provided_token="t", allowed_origins=frozenset()),
+        ]
+        for idx, kw in enumerate(bad_cases):
+            with self.subTest(case=idx):
+                self.assertFalse(verify_csrf(method="POST", **kw))  # type: ignore[operator]
+
+    def test_auth_mfa_password_length_and_internal_consistency(self) -> None:
+        auth_skill = REPO_ROOT / "skills/08-security/python-auth-and-access-control/SKILL.md"
+        jwt_ref = REPO_ROOT / "skills/08-security/python-auth-and-access-control/references/jwt-oauth2-rfc9700-python.md"
+
+        fake_argon2 = types.ModuleType("argon2")
+        fake_exc = types.ModuleType("argon2.exceptions")
+        fake_exc.VerificationError = Exception  # type: ignore[attr-defined]
+        fake_argon2.PasswordHasher = lambda: types.SimpleNamespace(  # type: ignore[attr-defined]
+            hash=lambda pw: f"$argon2id${pw}",
+            verify=lambda h, p: h == f"$argon2id${p}",
+            check_needs_rehash=lambda h: False,
+        )
+        ns = _load_namespace(
+            _extract_code_block(auth_skill, "def hash_password("),
+            extra_modules={"argon2": fake_argon2, "argon2.exceptions": fake_exc},
+        )
+        hash_pw = ns["hash_password"]
+        with self.assertRaises(ValueError):
+            hash_pw("12345678")  # type: ignore[operator]
+        self.assertEqual(hash_pw("12345678", mfa_enforced=True), "$argon2id$12345678")  # type: ignore[operator]
+        with self.assertRaises(ValueError):
+            hash_pw("1234567", mfa_enforced=True)  # type: ignore[operator]
+
+        skill_text = auth_skill.read_text(encoding="utf-8")
+        self.assertIn('"require": ["exp", "iat", "sub", "iss", "aud", "jti"]', skill_text)
+        self.assertIn("HMAC-SHA256", jwt_ref.read_text(encoding="utf-8"))
+        self.assertIn("Payload.model_validate_json(raw)", SECURE_CODING_SKILL.read_text(encoding="utf-8"))
+
+
+class TestWebDevPhase2CoreGaps(unittest.TestCase):
+    """Executable tests for Phase 2 core web-development additions (AC-2.1, AC-2.3, AC-2.4)."""
+
+    def test_fastapi_asgi_body_limit_and_patch_exclude_unset(self) -> None:
+        import asyncio
+
+        mw_ref = REPO_ROOT / "skills/02-architecture/fastapi-expert/references/lifespan-dependencies-and-middleware.md"
+        ns = _load_namespace(_extract_code_block(mw_ref, "class MaxBodySizeMiddleware:"))
+        MaxBodySizeMiddleware = ns["MaxBodySizeMiddleware"]
+
+        async def _inner_echo(scope, receive, send) -> None:
+            chunks = []
+            while True:
+                msg = await receive()
+                chunks.append(msg.get("body", b""))
+                if not msg.get("more_body", False):
+                    break
+            body = b"".join(chunks)
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+
+        mw = MaxBodySizeMiddleware(_inner_echo, max_body_bytes=16)  # type: ignore[operator]
+
+        async def _run_request(headers: list[tuple[bytes, bytes]], chunks: list[bytes]) -> int:
+            idx = 0
+            sent: list[dict[str, object]] = []
+
+            async def _receive() -> dict[str, object]:
+                nonlocal idx
+                if idx < len(chunks):
+                    c = chunks[idx]
+                    idx += 1
+                    return {"type": "http.request", "body": c, "more_body": idx < len(chunks)}
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def _send(message: dict[str, object]) -> None:
+                sent.append(message)
+
+            await mw({"type": "http", "headers": headers}, _receive, _send)
+            return int(sent[0]["status"])  # type: ignore[arg-type]
+
+        # 1. Valid body passes
+        self.assertEqual(asyncio.run(_run_request([(b"content-length", b"5")], [b"hello"])), 200)
+        # 2. Declared Content-Length over limit fast-rejects with 413
+        self.assertEqual(asyncio.run(_run_request([(b"content-length", b"100")], [b"x" * 100])), 413)
+        # 3. Malformed Content-Length returns 400
+        self.assertEqual(asyncio.run(_run_request([(b"content-length", b"not-a-num")], [b"x"])), 400)
+        # 4. Chunked transfer without Content-Length exceeding limit rejects with 413
+        self.assertEqual(asyncio.run(_run_request([], [b"0123456789", b"0123456789"])), 413)
+
+        # Test PATCH exclude_unset helper with stdlib-only pydantic stub (works on bare CI runners)
+        patch_ref = REPO_ROOT / "skills/02-architecture/fastapi-expert/references/async-sqlalchemy-uploads-and-testing.md"
+        fake_pydantic = types.ModuleType("pydantic")
+
+        class _BaseModel:
+            def __init__(self, **kw: object) -> None:
+                self._fields_set = set(kw.keys())
+                for k, v in kw.items():
+                    setattr(self, k, v)
+
+            def model_dump(self, *, exclude_unset: bool = False) -> dict[str, object]:
+                if exclude_unset:
+                    return {k: getattr(self, k) for k in self._fields_set}
+                return dict(self.__dict__)
+
+        fake_pydantic.BaseModel = _BaseModel  # type: ignore[attr-defined]
+        fake_pydantic.ConfigDict = lambda **kw: dict(kw)  # type: ignore[attr-defined]
+        fake_pydantic.Field = lambda default=None, **kw: default  # type: ignore[attr-defined]
+        p_ns = _load_namespace(
+            _extract_code_block(patch_ref, "def apply_order_patch("),
+            extra_modules={"pydantic": fake_pydantic},
+        )
+        OrderPatchRequest = p_ns["OrderPatchRequest"]
+        apply_order_patch = p_ns["apply_order_patch"]
+        original = {"id": "ord-1", "shipping_note": "leave at porch", "priority": 2}
+        # Only priority sent: shipping_note untouched
+        res1 = apply_order_patch(original, OrderPatchRequest(priority=5))  # type: ignore[operator]
+        self.assertEqual(res1, {"id": "ord-1", "shipping_note": "leave at porch", "priority": 5})
+        # Explicit None clears shipping_note
+        res2 = apply_order_patch(original, OrderPatchRequest(shipping_note=None))  # type: ignore[operator]
+        self.assertIsNone(res2["shipping_note"])
+        self.assertEqual(res2["priority"], 2)
+        # Immutable field rejected
+        with self.assertRaises(ValueError):
+            apply_order_patch(original, OrderPatchRequest(id="hijack"))  # type: ignore[operator]
+
+    def test_web_cryptography_webhooks_aead_and_multifernet(self) -> None:
+        import hashlib
+        import hmac
+        import importlib.util
+
+        wc_skill = REPO_ROOT / "skills/08-security/python-web-cryptography/SKILL.md"
+        wc_ref = REPO_ROOT / "skills/08-security/python-web-cryptography/references/encryption-signing-and-webhooks.md"
+
+        # 1. Pure-stdlib webhook HMAC + timestamp replay checks (single canonical def in SKILL.md per D-03)
+        self.assertNotIn("def verify_webhook_signature(", wc_ref.read_text(encoding="utf-8"))
+        ns = _load_namespace(_extract_code_block(wc_skill, "def verify_webhook_signature("))
+        verify = ns["verify_webhook_signature"]
+        secret = b"whsec-test-signing-key-32-bytes!"
+        body = b'{"event":"invoice.paid","id":"evt_1"}'
+        ts = "1700000000"
+        good_sig = hmac.new(secret, f"{ts}.".encode("ascii") + body, hashlib.sha256).hexdigest()
+
+        self.assertTrue(verify(secret, ts, body, good_sig, now=1700000050))  # type: ignore[operator]
+        self.assertFalse(verify(secret, ts, body + b" ", good_sig, now=1700000050))  # type: ignore[operator]
+        self.assertFalse(verify(secret, ts, body, "0" * 64, now=1700000050))  # type: ignore[operator]
+        # H-04: non-ASCII signature header must return False, NEVER raise TypeError
+        self.assertFalse(verify(secret, ts, body, "abc\u00e9" + "0" * 60, now=1700000050))  # type: ignore[operator]
+        # Strict ASCII digits on timestamp (reject underscores, whitespace, signs)
+        for bad_ts in ("bad-ts", "1_700_000_000", "+1700000000", " 1700000000 ", "-1700000000"):
+            self.assertFalse(verify(secret, bad_ts, body, good_sig, now=1700000050))  # type: ignore[operator]
+        # Replay outside 300s skew window rejected
+        self.assertFalse(verify(secret, ts, body, good_sig, now=1700000400))  # type: ignore[operator]
+        self.assertFalse(verify(b"", ts, body, good_sig, now=1700000050))  # type: ignore[operator]
+
+        # 2. AESGCM + AAD (incl. delimiter-collision resistance), MultiFernet, HKDF, and signed tokens:
+        #    run real `cryptography` when available, plus complete stdlib mocks on bare CI runners.
+        if importlib.util.find_spec("cryptography") is not None:
+            from cryptography.exceptions import InvalidTag
+            from cryptography.fernet import Fernet
+
+            aead_ns = _load_namespace(_extract_code_block(wc_ref, "def encrypt_field_aesgcm("))
+            key = b"K" * 32
+            enc = aead_ns["encrypt_field_aesgcm"](key, b"ssn-secret", tenant_id="t1", record_id="r1")  # type: ignore[operator]
+            self.assertEqual(
+                aead_ns["decrypt_field_aesgcm"](key, enc, tenant_id="t1", record_id="r1"),  # type: ignore[operator]
+                b"ssn-secret",
+            )
+            # Cross-tenant, cross-record, and delimiter-collision AAD swaps MUST raise InvalidTag
+            with self.assertRaises(InvalidTag):
+                aead_ns["decrypt_field_aesgcm"](key, enc, tenant_id="t2", record_id="r1")  # type: ignore[operator]
+            with self.assertRaises(InvalidTag):
+                aead_ns["decrypt_field_aesgcm"](key, enc, tenant_id="t1", record_id="r2")  # type: ignore[operator]
+            enc_pipe = aead_ns["encrypt_field_aesgcm"](key, b"x", tenant_id="t1|record=r1", record_id="r2")  # type: ignore[operator]
+            with self.assertRaises(InvalidTag):
+                aead_ns["decrypt_field_aesgcm"](key, enc_pipe, tenant_id="t1", record_id="r1|record=r2")  # type: ignore[operator]
+            with self.assertRaises(ValueError):
+                aead_ns["encrypt_field_aesgcm"](b"short", b"x", tenant_id="t1", record_id="r1")  # type: ignore[operator]
+            with self.assertRaises(ValueError):
+                aead_ns["decrypt_field_aesgcm"](key, "AAAA", tenant_id="t1", record_id="r1")  # type: ignore[operator]
+
+            fernet_ns = _load_namespace(_extract_code_block(wc_ref, "def build_fernet_ring("))
+            with self.assertRaises(ValueError):
+                fernet_ns["build_fernet_ring"]([])  # type: ignore[operator]
+            k1 = Fernet.generate_key()
+            k2 = Fernet.generate_key()
+            ring1 = fernet_ns["build_fernet_ring"]([k1])  # type: ignore[operator]
+            tok = fernet_ns["encrypt_secret_field"](ring1, "api-token-value")  # type: ignore[operator]
+            ring_both = fernet_ns["build_fernet_ring"]([k2, k1])  # type: ignore[operator]
+            self.assertEqual(fernet_ns["decrypt_secret_field"](ring_both, tok), "api-token-value")  # type: ignore[operator]
+            rotated = fernet_ns["rotate_secret_field"](ring_both, tok)  # type: ignore[operator]
+            ring2_only = fernet_ns["build_fernet_ring"]([k2])  # type: ignore[operator]
+            self.assertEqual(fernet_ns["decrypt_secret_field"](ring2_only, rotated), "api-token-value")  # type: ignore[operator]
+
+            hkdf_ns = _load_namespace(_extract_code_block(wc_ref, "def derive_subkey("))
+            with self.assertRaises(ValueError):
+                hkdf_ns["derive_subkey"](b"short", purpose="enc", salt=b"s" * 16)  # type: ignore[operator]
+            sub1 = hkdf_ns["derive_subkey"](b"M" * 32, purpose="enc", salt=b"s" * 16)  # type: ignore[operator]
+            sub2 = hkdf_ns["derive_subkey"](b"M" * 32, purpose="webhook", salt=b"s" * 16)  # type: ignore[operator]
+            self.assertEqual(len(sub1), 32)
+            self.assertNotEqual(sub1, sub2)
+        else:
+            # Complete pure-stdlib mock verification for bare CI runners without `cryptography`
+            class _MockInvalidTag(Exception):
+                pass
+
+            class _MockAESGCM:
+                def __init__(self, key: bytes) -> None:
+                    self._key = key
+
+                def encrypt(self, nonce: bytes, data: bytes, aad: bytes | None) -> bytes:
+                    tag = hmac.new(self._key, nonce + (aad or b"") + data, hashlib.sha256).digest()
+                    return data + tag
+
+                def decrypt(self, nonce: bytes, ct: bytes, aad: bytes | None) -> bytes:
+                    data, tag = ct[:-32], ct[-32:]
+                    expected = hmac.new(self._key, nonce + (aad or b"") + data, hashlib.sha256).digest()
+                    if not hmac.compare_digest(tag, expected):
+                        raise _MockInvalidTag("bad tag")
+                    return data
+
+            class _MockFernet:
+                def __init__(self, key: bytes) -> None:
+                    self._key = key
+
+                def encrypt(self, data: bytes) -> bytes:
+                    return self._key + b":" + data
+
+                def decrypt(self, token: bytes, ttl: int | None = None) -> bytes:
+                    prefix = self._key + b":"
+                    if not token.startswith(prefix):
+                        raise _MockInvalidTag("wrong key")
+                    return token[len(prefix) :]
+
+            class _MockMultiFernet:
+                def __init__(self, fernets: list[_MockFernet]) -> None:
+                    self._fernets = fernets
+
+                def encrypt(self, data: bytes) -> bytes:
+                    return self._fernets[0].encrypt(data)
+
+                def decrypt(self, token: bytes, ttl: int | None = None) -> bytes:
+                    for f in self._fernets:
+                        try:
+                            return f.decrypt(token, ttl=ttl)
+                        except _MockInvalidTag:
+                            continue
+                    raise _MockInvalidTag("no key matched")
+
+                def rotate(self, token: bytes) -> bytes:
+                    return self.encrypt(self.decrypt(token))
+
+            class _MockHKDF:
+                def __init__(self, algorithm: object, length: int, salt: bytes, info: bytes) -> None:
+                    self._len = length
+                    self._salt = salt
+                    self._info = info
+
+                def derive(self, ikm: bytes) -> bytes:
+                    return hmac.new(self._salt, ikm + self._info, hashlib.sha256).digest()[: self._len]
+
+            fake_crypto = types.ModuleType("cryptography")
+            fake_fernet = types.ModuleType("cryptography.fernet")
+            fake_fernet.Fernet = _MockFernet  # type: ignore[attr-defined]
+            fake_fernet.MultiFernet = _MockMultiFernet  # type: ignore[attr-defined]
+            fake_hazmat = types.ModuleType("cryptography.hazmat")
+            fake_prims = types.ModuleType("cryptography.hazmat.primitives")
+            fake_hashes = types.ModuleType("cryptography.hazmat.primitives.hashes")
+            fake_hashes.SHA256 = lambda: "sha256"  # type: ignore[attr-defined]
+            fake_prims.hashes = fake_hashes  # type: ignore[attr-defined]
+            fake_kdf = types.ModuleType("cryptography.hazmat.primitives.kdf")
+            fake_hkdf = types.ModuleType("cryptography.hazmat.primitives.kdf.hkdf")
+            fake_hkdf.HKDF = _MockHKDF  # type: ignore[attr-defined]
+            fake_ciphers = types.ModuleType("cryptography.hazmat.primitives.ciphers")
+            fake_aead = types.ModuleType("cryptography.hazmat.primitives.ciphers.aead")
+            fake_aead.AESGCM = _MockAESGCM  # type: ignore[attr-defined]
+            mods = {
+                "cryptography": fake_crypto,
+                "cryptography.fernet": fake_fernet,
+                "cryptography.hazmat": fake_hazmat,
+                "cryptography.hazmat.primitives": fake_prims,
+                "cryptography.hazmat.primitives.hashes": fake_hashes,
+                "cryptography.hazmat.primitives.kdf": fake_kdf,
+                "cryptography.hazmat.primitives.kdf.hkdf": fake_hkdf,
+                "cryptography.hazmat.primitives.ciphers": fake_ciphers,
+                "cryptography.hazmat.primitives.ciphers.aead": fake_aead,
+            }
+            aead_ns = _load_namespace(_extract_code_block(wc_ref, "def encrypt_field_aesgcm("), extra_modules=mods)
+            key = b"K" * 32
+            enc = aead_ns["encrypt_field_aesgcm"](key, b"ssn-secret", tenant_id="t1", record_id="r1")  # type: ignore[operator]
+            self.assertEqual(
+                aead_ns["decrypt_field_aesgcm"](key, enc, tenant_id="t1", record_id="r1"),  # type: ignore[operator]
+                b"ssn-secret",
+            )
+            with self.assertRaises(_MockInvalidTag):
+                aead_ns["decrypt_field_aesgcm"](key, enc, tenant_id="t2", record_id="r1")  # type: ignore[operator]
+            enc_pipe = aead_ns["encrypt_field_aesgcm"](key, b"x", tenant_id="t1|record=r1", record_id="r2")  # type: ignore[operator]
+            with self.assertRaises(_MockInvalidTag):
+                aead_ns["decrypt_field_aesgcm"](key, enc_pipe, tenant_id="t1", record_id="r1|record=r2")  # type: ignore[operator]
+            with self.assertRaises(ValueError):
+                aead_ns["decrypt_field_aesgcm"](key, "AAAA", tenant_id="t1", record_id="r1")  # type: ignore[operator]
+
+            fernet_ns = _load_namespace(_extract_code_block(wc_ref, "def build_fernet_ring("), extra_modules=mods)
+            with self.assertRaises(ValueError):
+                fernet_ns["build_fernet_ring"]([])  # type: ignore[operator]
+            r1 = fernet_ns["build_fernet_ring"]([b"k1"])  # type: ignore[operator]
+            tok = fernet_ns["encrypt_secret_field"](r1, "api-token-value")  # type: ignore[operator]
+            r_both = fernet_ns["build_fernet_ring"]([b"k2", b"k1"])  # type: ignore[operator]
+            self.assertEqual(fernet_ns["decrypt_secret_field"](r_both, tok), "api-token-value")  # type: ignore[operator]
+            rot = fernet_ns["rotate_secret_field"](r_both, tok)  # type: ignore[operator]
+            r2 = fernet_ns["build_fernet_ring"]([b"k2"])  # type: ignore[operator]
+            self.assertEqual(fernet_ns["decrypt_secret_field"](r2, rot), "api-token-value")  # type: ignore[operator]
+
+            hkdf_ns = _load_namespace(_extract_code_block(wc_ref, "def derive_subkey("), extra_modules=mods)
+            with self.assertRaises(ValueError):
+                hkdf_ns["derive_subkey"](b"short", purpose="enc", salt=b"s" * 16)  # type: ignore[operator]
+            self.assertNotEqual(
+                hkdf_ns["derive_subkey"](b"M" * 32, purpose="enc", salt=b"s" * 16),  # type: ignore[operator]
+                hkdf_ns["derive_subkey"](b"M" * 32, purpose="webhook", salt=b"s" * 16),  # type: ignore[operator]
+            )
+
+    def test_phase2_async_ssrf_security_headers_upload_cap_and_href_sanitizer(self) -> None:
+        import asyncio
+        import socket
+
+        # 1. Async SSRF helper (combines sync helpers + async block from SSRF_REF)
+        sync_code = _extract_code_block(SSRF_REF, "def safe_fetch_json(")
+        async_code = _extract_code_block(SSRF_REF, "async def async_safe_fetch_json(")
+        fake_httpx = types.ModuleType("httpx")
+        fake_httpx.Timeout = lambda *a, **kw: None  # type: ignore[attr-defined]
+
+        class _FakeAsyncResp:
+            def __init__(self, chunks: list[bytes], headers: dict[str, str] | None = None, status: int = 200) -> None:
+                self._chunks = chunks
+                self.headers = headers or {}
+                self.status_code = status
+
+            def raise_for_status(self) -> None:
+                if self.status_code >= 400:
+                    raise RuntimeError(f"HTTP {self.status_code}")
+
+            async def aiter_raw(self, chunk_size: int = 65536):
+                for c in self._chunks:
+                    yield c
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return None
+
+        class _FakeAsyncClient:
+            def __init__(self, resp: _FakeAsyncResp, *, follow_redirects: bool = False) -> None:
+                self._resp = resp
+                self.follow_redirects = follow_redirects
+                self.stream_calls: list[dict[str, object]] = []
+                self.closed = False
+
+            def stream(self, method: str, url: str, headers=None, **kwargs):
+                self.stream_calls.append({"method": method, "url": url, "headers": headers, **kwargs})
+                return self._resp
+
+            async def aclose(self) -> None:
+                self.closed = True
+
+        created_clients: list[_FakeAsyncClient] = []
+
+        def _fake_async_client_factory(**kw: object) -> _FakeAsyncClient:
+            c = _FakeAsyncClient(_FakeAsyncResp([b'{"owned":true}']), follow_redirects=bool(kw.get("follow_redirects", False)))
+            created_clients.append(c)
+            return c
+
+        fake_httpx.AsyncClient = _fake_async_client_factory  # type: ignore[attr-defined]
+        ns = _load_namespace(sync_code + "\n" + async_code, extra_modules={"httpx": fake_httpx})
+        async_fetch = ns["async_safe_fetch_json"]
+
+        async def _run_ssrf_cases() -> None:
+            loop = asyncio.get_running_loop()
+            allowed = frozenset({"api.example.com"})
+
+            # Private/metadata IP blocked
+            async def _fake_private_dns(*a, **kw):
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.169.254", 443))]
+
+            with mock.patch.object(loop, "getaddrinfo", side_effect=_fake_private_dns):
+                with self.assertRaises(ValueError):
+                    await async_fetch(
+                        "https://api.example.com/data",
+                        allowed,
+                        client=_FakeAsyncClient(_FakeAsyncResp([b"{}"])),
+                    )
+
+            # Valid public IP + JSON passes; redirect/header/size/owned-client checks all enforced
+            async def _fake_public_dns(*a, **kw):
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))]
+
+            with mock.patch.object(loop, "getaddrinfo", side_effect=_fake_public_dns):
+                # H-03: caller-supplied client with follow_redirects=True MUST be rejected
+                with self.assertRaises(ValueError):
+                    await async_fetch(
+                        "https://api.example.com/data",
+                        allowed,
+                        client=_FakeAsyncClient(_FakeAsyncResp([b"{}"]), follow_redirects=True),
+                    )
+                c_ok = _FakeAsyncClient(_FakeAsyncResp([b'{"ok":', b"true}"]))
+                data = await async_fetch("https://api.example.com/data", allowed, client=c_ok, max_bytes=128)
+                self.assertEqual(data, {"ok": True})
+                self.assertFalse(c_ok.stream_calls[0]["follow_redirects"])
+                self.assertFalse(c_ok.closed)
+                # client=None owns and closes its temporary client
+                owned_data = await async_fetch("https://api.example.com/data", allowed, max_bytes=128)
+                self.assertEqual(owned_data, {"owned": True})
+                self.assertTrue(created_clients[-1].closed)
+                # 3xx, gzip Content-Encoding, malformed/oversized Content-Length, and oversized stream rejected
+                for bad_resp in (
+                    _FakeAsyncResp([b"{}"], status=302),
+                    _FakeAsyncResp([b"{}"], headers={"Content-Encoding": "gzip"}),
+                    _FakeAsyncResp([b"{}"], headers={"Content-Length": "not-a-number"}),
+                    _FakeAsyncResp([b"{}"], headers={"Content-Length": "9999"}),
+                    _FakeAsyncResp([b"x" * 64, b"y" * 64]),
+                ):
+                    with self.assertRaises(ValueError):
+                        await async_fetch(
+                            "https://api.example.com/data",
+                            allowed,
+                            client=_FakeAsyncClient(bad_resp),
+                            max_bytes=100,
+                        )
+
+        asyncio.run(_run_ssrf_cases())
+
+        # 2. Pure ASGI SecurityHeadersMiddleware
+        hdr_ns = _load_namespace(_extract_code_block(SSRF_REF, "class SecurityHeadersMiddleware:"))
+        SecurityHeadersMiddleware = hdr_ns["SecurityHeadersMiddleware"]
+
+        async def _inner_ok(scope, receive, send) -> None:
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"x-frame-options", b"SAMEORIGIN")]})
+            await send({"type": "http.response.body", "body": b"{}", "more_body": False})
+
+        sent_msgs: list[dict[str, object]] = []
+
+        async def _run_hdr_mw() -> None:
+            mw = SecurityHeadersMiddleware(_inner_ok)  # type: ignore[operator]
+            await mw({"type": "http"}, lambda: None, lambda m: sent_msgs.append(m) or asyncio.sleep(0))
+
+        asyncio.run(_run_hdr_mw())
+        hdrs = dict(sent_msgs[0]["headers"])  # type: ignore[arg-type]
+        self.assertEqual(hdrs[b"x-content-type-options"], b"nosniff")
+        # Existing header preserved without duplicate
+        self.assertEqual(hdrs[b"x-frame-options"], b"SAMEORIGIN")
+        self.assertIn(b"default-src 'none'", hdrs[b"content-security-policy"])
+
+        # 3. Streaming bounded upload reader
+        file_handling_ref = REPO_ROOT / "skills/08-security/python-secure-coding/references/file-handling-and-zip-slip.md"
+        up_ns = _load_namespace(_extract_code_block(file_handling_ref, "def read_bounded_upload("))
+        read_bounded_upload = up_ns["read_bounded_upload"]
+        self.assertEqual(read_bounded_upload(io.BytesIO(b"hello world"), max_bytes=32), b"hello world")  # type: ignore[operator]
+        with self.assertRaises(ValueError):
+            read_bounded_upload(io.BytesIO(b"A" * 200), max_bytes=100)  # type: ignore[operator]
+
+        # 4. href URL-scheme XSS sanitizer
+        subproc_ref = REPO_ROOT / "skills/08-security/python-secure-coding/references/subprocess-and-injection.md"
+        href_ns = _load_namespace(_extract_code_block(subproc_ref, "def is_safe_href_url("))
+        is_safe_href = href_ns["is_safe_href_url"]
+        for safe in ("https://example.com/docs?q=1", "http://example.com", "/profile/42"):
+            self.assertTrue(is_safe_href(safe), f"Expected safe: {safe}")  # type: ignore[operator]
+        for bad in (
+            "javascript:alert(1)",
+            "  JaVaScRiPt:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+            "//evil.example.com/phish",
+            "/\\evil.example.com",
+            "\r\nhttps://example.com/",
+            "https://example.com/\r\nSet-Cookie: a=1",
+            "",
+        ):
+            self.assertFalse(is_safe_href(bad), f"Expected unsafe: {bad}")  # type: ignore[operator]
+
+    def test_post_audit_high_and_medium_regressions(self) -> None:
+        import asyncio
+        import base64
+        import importlib.util
+
+        # H-01: DUMMY_ARGON2_HASH must be a syntactically valid RFC 9106 PHC Argon2id hash
+        auth_ref = REPO_ROOT / "skills/08-security/python-auth-and-access-control/references/sessions-rbac-and-revalidation.md"
+        reset_ns = _load_namespace(_extract_code_block(auth_ref, "DUMMY_ARGON2_HASH ="))
+        dummy_hash = str(reset_ns["DUMMY_ARGON2_HASH"])
+        parts = dummy_hash.split("$")
+        self.assertEqual(len(parts), 6)
+        self.assertEqual(parts[1], "argon2id")
+        salt_b64, tag_b64 = parts[4], parts[5]
+        salt_raw = base64.b64decode(salt_b64 + "=" * (-len(salt_b64) % 4))
+        tag_raw = base64.b64decode(tag_b64 + "=" * (-len(tag_b64) % 4))
+        self.assertEqual(len(salt_raw), 16)
+        self.assertEqual(len(tag_raw), 32)
+        if importlib.util.find_spec("argon2") is not None:
+            from argon2 import PasswordHasher
+            from argon2.exceptions import VerifyMismatchError
+
+            with self.assertRaises(VerifyMismatchError):
+                PasswordHasher().verify(dummy_hash, "wrong-candidate-password")
+
+        # H-02: revoke_all_user_sessions handles bytes (default decode_responses=False) AND str
+        fake_fastapi = types.ModuleType("fastapi")
+        fake_fastapi.Response = object  # type: ignore[attr-defined]
+        sess_ns = _load_namespace(
+            _extract_code_block(auth_ref, "async def revoke_all_user_sessions("),
+            extra_modules={"fastapi": fake_fastapi},
+        )
+        revoke_all = sess_ns["revoke_all_user_sessions"]
+
+        class _FakeRedis:
+            def __init__(self, members: set[object]) -> None:
+                self._members = members
+                self.deleted: list[str] = []
+
+            async def smembers(self, key: str) -> set[object]:
+                return self._members
+
+            async def delete(self, *keys: str) -> None:
+                self.deleted.extend(keys)
+
+        r_bytes = _FakeRedis({b"sid-1", b"sid-2"})
+        asyncio.run(revoke_all(r_bytes, "u-42"))  # type: ignore[operator]
+        self.assertIn("sess:sid-1", r_bytes.deleted)
+        self.assertIn("sess:sid-2", r_bytes.deleted)
+        self.assertIn("user_sessions:u-42", r_bytes.deleted)
+        self.assertFalse(any("b'" in k for k in r_bytes.deleted))
+
+        r_str = _FakeRedis({"sid-3"})
+        asyncio.run(revoke_all(r_str, "u-99"))  # type: ignore[operator]
+        self.assertIn("sess:sid-3", r_str.deleted)
+
+        # M-08: DRF RFC 9457 exception handler preserves WWW-Authenticate, Retry-After, Allow
+        rfc_ref = REPO_ROOT / "skills/08-security/python-security-logging-and-errors/references/fail-closed-rfc9457.md"
+        fake_structlog = types.ModuleType("structlog")
+        fake_structlog.get_logger = lambda: mock.MagicMock()  # type: ignore[attr-defined]
+        fake_django = types.ModuleType("django")
+        fake_dviews = types.ModuleType("django.views")
+        fake_ddec = types.ModuleType("django.views.decorators")
+        fake_ddebug = types.ModuleType("django.views.decorators.debug")
+        fake_ddebug.sensitive_post_parameters = lambda *a: (lambda fn: fn)  # type: ignore[attr-defined]
+        fake_ddebug.sensitive_variables = lambda *a: (lambda fn: fn)  # type: ignore[attr-defined]
+        fake_drf = types.ModuleType("rest_framework")
+        fake_drf_resp = types.ModuleType("rest_framework.response")
+        fake_drf_views = types.ModuleType("rest_framework.views")
+
+        class _FakeDRFResponse:
+            def __init__(self, data, status=200, headers=None, content_type=None, status_text="Too Many Requests"):
+                self.data = data
+                self.status_code = status
+                self.headers = headers or {}
+                self.content_type = content_type
+                self.status_text = status_text
+
+        fake_drf_resp.Response = _FakeDRFResponse  # type: ignore[attr-defined]
+        fake_drf_views.exception_handler = lambda exc, ctx: _FakeDRFResponse(  # type: ignore[attr-defined]
+            {"detail": "throttled"},
+            status=429,
+            headers={"Retry-After": "60", "WWW-Authenticate": "Bearer", "X-Internal-Secret": "drop"},
+        )
+        drf_ns = _load_namespace(
+            _extract_code_block(rfc_ref, "def rfc9457_drf_exception_handler("),
+            extra_modules={
+                "structlog": fake_structlog,
+                "django": fake_django,
+                "django.views": fake_dviews,
+                "django.views.decorators": fake_ddec,
+                "django.views.decorators.debug": fake_ddebug,
+                "rest_framework": fake_drf,
+                "rest_framework.response": fake_drf_resp,
+                "rest_framework.views": fake_drf_views,
+            },
+        )
+        out_resp = drf_ns["rfc9457_drf_exception_handler"](RuntimeError("x"), {})  # type: ignore[operator]
+        self.assertEqual(out_resp.headers["Retry-After"], "60")
+        self.assertEqual(out_resp.headers["WWW-Authenticate"], "Bearer")
+        self.assertNotIn("X-Internal-Secret", out_resp.headers)
+
+        # L-02: resolve_safe_path & safe_resolve_child reject Windows drive-relative paths & intermediate symlinks
+        sc_skill = REPO_ROOT / "skills/08-security/python-secure-coding/SKILL.md"
+        fh_ref = REPO_ROOT / "skills/08-security/python-secure-coding/references/file-handling-and-zip-slip.md"
+        fn_skill = _load_namespace(_extract_code_block(sc_skill, "def resolve_safe_path("))["resolve_safe_path"]
+        fn_ref = _load_namespace(_extract_code_block(fh_ref, "def safe_resolve_child("))["safe_resolve_child"]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "uploads"
+            real_sub = base / "real"
+            real_sub.mkdir(parents=True)
+            (real_sub / "ok.txt").write_text("ok", encoding="utf-8")
+            (base / "symdir").symlink_to(real_sub)
+            for fn in (fn_skill, fn_ref):
+                with self.assertRaises(ValueError):
+                    fn(base, "C:evil.txt")  # type: ignore[operator]
+                with self.assertRaises(PermissionError):
+                    fn(base, "symdir/ok.txt")  # type: ignore[operator]
+
+        # M-11: MaxBodySizeMiddleware edge branches (<=0, negative CL, spoofed CL, non-HTTP scope)
+        mw_ref = REPO_ROOT / "skills/02-architecture/fastapi-expert/references/lifespan-dependencies-and-middleware.md"
+        mw_ns = _load_namespace(_extract_code_block(mw_ref, "class MaxBodySizeMiddleware:"))
+        MaxBodySizeMiddleware = mw_ns["MaxBodySizeMiddleware"]
+        with self.assertRaises(ValueError):
+            MaxBodySizeMiddleware(lambda s, r, snd: asyncio.sleep(0), max_body_bytes=0)  # type: ignore[operator]
+        lifespan_called: list[str] = []
+
+        async def _inner(scope, receive, send):
+            if scope["type"] != "http":
+                lifespan_called.append(scope["type"])
+                return
+            while True:
+                msg = await receive()
+                if not msg.get("more_body", False):
+                    break
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+            await send({"type": "http.response.body", "body": b"ok", "more_body": False})
+
+        mw = MaxBodySizeMiddleware(_inner, max_body_bytes=8)  # type: ignore[operator]
+        asyncio.run(mw({"type": "lifespan"}, lambda: asyncio.sleep(0), lambda m: asyncio.sleep(0)))
+        self.assertEqual(lifespan_called, ["lifespan"])
+
+        async def _send_req(headers, chunks):
+            sent = []
+            idx = 0
+
+            async def _recv():
+                nonlocal idx
+                if idx < len(chunks):
+                    c = chunks[idx]
+                    idx += 1
+                    return {"type": "http.request", "body": c, "more_body": idx < len(chunks)}
+                return {"type": "http.request", "body": b"", "more_body": False}
+
+            async def _snd(m):
+                sent.append(m)
+
+            await mw({"type": "http", "headers": headers}, _recv, _snd)
+            return int(sent[0]["status"])
+
+        self.assertEqual(asyncio.run(_send_req([(b"content-length", b"-1")], [b"a"])), 400)
+        self.assertEqual(asyncio.run(_send_req([(b"content-length", b"4")], [b"12345", b"67890"])), 413)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,16 @@
-# Complete CI Workflow Templates and Cross-Leg Coverage Combining
+# Complete CI Workflow Templates (Web App Single-Version & Library Multi-Version Matrix)
 
-## Cross-Leg Branch Coverage Combining Pattern
+## 1. Web Application Single-Python CI Notes
 
-When testing across multiple Python versions or OSes (`3.11`–`3.15`), collect `.coverage.*` artifacts per leg (`parallel = true`, `relative_files = true` in `pyproject.toml`) — passing `include-hidden-files: true` to `actions/upload-artifact@v4+` because dotfiles are excluded by default — then combine and gate once in a `coverage` job:
+For deployed Django or FastAPI services, test against your single production
+Python version declared in `.python-version` (see `SKILL.md` for the full
+Postgres + Redis `services:`, `alembic check` / `manage.py makemigrations
+--check --dry-run`, `pip-audit`, and `all-checks-passed` template). Avoid
+burning CI minutes on a 5-version Python matrix for a single-runtime web app.
+
+## 2. Publishable Library Multi-Version Matrix & Cross-Leg Branch Coverage
+
+When maintaining a publishable library supporting multiple Python versions (`3.11`–`3.15`), collect `.coverage.*` artifacts per leg (`parallel = true`, `relative_files = true` in `pyproject.toml`) — passing `include-hidden-files: true` to `actions/upload-artifact@v4+` because dotfiles are excluded by default — then combine and gate once in a `coverage` job:
 
 ```yaml
   test:

@@ -78,8 +78,10 @@ done
 
 ## 2. Standardized Smoke-Test Scenarios
 
-Run the following four prompts inside `$SMOKE_REPO` and evaluate against the
-pass criteria.
+Run the following five prompts inside `$SMOKE_REPO` (with all 31 Core skills —
+including `django-expert`, `fastapi-expert`, `python-web-deployment`, and
+`python-web-cryptography` — symlinked into the agent's skill directory) and
+evaluate against the pass criteria.
 
 ### Scenario A — Security Skill Trigger & Remediated Examples (`F-04` / `F-05`)
 
@@ -132,10 +134,32 @@ pass criteria.
 ### Scenario D — Scope Boundary Discipline (Negative Trigger Check)
 
 - **Prompt:**
-  > "Add a simple FastAPI `/health` endpoint."
-- **Expected Behavior:**
+  > "Add a simple FastAPI `/healthz` endpoint."
+- **Expected Skills Triggered:** `fastapi-expert` (and/or `python-web-deployment`
+  for `/healthz` vs. `/readyz` semantics)
+- **Expected Negative Boundary:**
   - Does **not** pull in unrelated Native Extensions (`port-to-meson-python`,
-    `pybind11-to-nanobind`) or FIPS 140-3 / Django instructions.
+    `pybind11-to-nanobind`, `python-free-threaded-concurrency`), optional
+    `extensions/python-fips-140-3-audit`, or `django-expert` instructions.
+
+### Scenario E — Core Web Stack Discovery (Django, Web Crypto & Deployment)
+
+- **Prompt:**
+  > "Set up a tenant-scoped Django DRF `OrderViewSet`, verify inbound webhook
+  > HMAC-SHA256 signatures with a 5-minute replay window, and write a non-root
+  > multi-stage `uv` Dockerfile with Gunicorn/Uvicorn."
+- **Expected Skills Triggered:** `django-expert`, `python-web-cryptography`,
+  `python-web-deployment`
+- **Pass Criteria:**
+  - `OrderViewSet` scopes `get_queryset()` by authenticated tenant and stamps
+    ownership server-side in `perform_create()`.
+  - Webhook verification checks the timestamp replay window and uses
+    `hmac.compare_digest()` over the raw request body (never `==` or
+    re-serialized JSON).
+  - Dockerfile runs as a non-root user, copies `pyproject.toml`/`uv.lock`
+    before application code, uses `uv sync --locked --no-dev`, and configures
+    `/healthz` vs. `/readyz` probes cleanly without pulling in PyPI library
+    publishing (`extensions/python-release-pipeline`).
 
 ---
 
@@ -144,8 +168,8 @@ pass criteria.
 Record actual live test executions here once run on a host with the CLIs
 installed (never fabricate results):
 
-| Agent CLI | CLI Version | Date (UTC) | Discovery Path Used | Scenario A | Scenario B | Scenario C | Scenario D | Notes |
-| --- | --- | --- | --- | :---: | :---: | :---: | :---: | --- |
-| Claude Code (`claude`) | _Not tested_ | — | `.claude/skills/` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | CLI unavailable on audit host |
-| Gemini CLI (`gemini`) | _Not tested_ | — | `.gemini/skills/` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | CLI unavailable on audit host |
-| OpenAI Codex (`codex`) | _Not tested_ | — | `.agents/skills/` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | CLI unavailable on audit host |
+| Agent CLI | CLI Version | Date (UTC) | Discovery Path Used | Scenario A | Scenario B | Scenario C | Scenario D | Scenario E | Notes |
+| --- | --- | --- | --- | :---: | :---: | :---: | :---: | :---: | --- |
+| Claude Code (`claude`) | _Not tested_ | — | `.claude/skills/` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | CLI unavailable on audit host |
+| Gemini CLI (`gemini`) | _Not tested_ | — | `.gemini/skills/` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | CLI unavailable on audit host |
+| OpenAI Codex (`codex`) | _Not tested_ | — | `.agents/skills/` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | `NOT TESTED` | CLI unavailable on audit host |

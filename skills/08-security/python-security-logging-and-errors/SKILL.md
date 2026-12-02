@@ -78,6 +78,7 @@ _REDACTED_KEYS: frozenset[str] = frozenset({
     "email",
     "phone",
     "ssn",
+    "dob",
     "credit_card",
     "card_number",
     "iban",
@@ -177,6 +178,10 @@ def redact_sensitive_fields(
   into `structlog.stdlib.ProcessorFormatter` so third-party stdlib log records
   and formatted tracebacks are scrubbed too.
 
+- **URL query-string secret hygiene:** Never log raw `str(request.url)` or raw
+  query strings (`?token=`, `?api_key=`, `?code=`); log only the matched route
+  template (`request.scope["route"].path`) or strip/redact sensitive query
+  parameters before emitting request logs.
 - **Log-injection defense:** Emitting structured JSON via `structlog.processors.JSONRenderer()`
   escapes newlines (`\r`, `\n`), preventing forged multi-line log entries.
 - **Honest limit:** Redaction prevents *future* log leakage — it never undoes

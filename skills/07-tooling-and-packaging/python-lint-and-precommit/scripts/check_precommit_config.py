@@ -21,13 +21,15 @@ Checks
     W104  prettier hook without types/types_or scoping (may collide with ruff)
     W105  hook uses a stage that default_install_hook_types does not install
     W106  legacy stage name (commit/push) - renamed pre-commit/pre-push in v3.2
+    W107  tag-pinned remote rev when --require-sha is enabled
   notes (never affect exit):
     N201  tag-pinned revs (info: `pre-commit autoupdate --freeze` pins to SHAs)
     N202  ruff --fix without --exit-non-zero-on-fix (harmless under pre-commit, which fails
           modifying hooks itself; the flag matters only when the command also runs outside)
+    N203  no local secret-scanning hook (detect-private-key / gitleaks / trufflehog)
 
 Usage:
-    python3 check_precommit_config.py [path/to/.pre-commit-config.yaml] [--strict]
+    python3 check_precommit_config.py [path/to/.pre-commit-config.yaml] [--require-sha] [--strict]
 
 Exit codes: 0 = clean (warnings allowed unless --strict), 1 = findings, 2 = usage/IO.
 """
@@ -254,6 +256,11 @@ def main() -> int:
         default=".pre-commit-config.yaml",
         help="config to check (default: ./.pre-commit-config.yaml)",
     )
+    parser.add_argument(
+        "--require-sha",
+        action="store_true",
+        help="warn (W107) on tag-pinned remote repos that are not pinned to a 40-char commit SHA",
+    )
     parser.add_argument("--strict", action="store_true", help="warnings also fail")
     args = parser.parse_args()
 
@@ -304,6 +311,11 @@ def main() -> int:
                 )
             elif not SHA_RE.match(rev):
                 tag_pinned += 1
+                if args.require_sha:
+                    warnings.append(
+                        f"{path}:{repo.rev_line or repo.line}: W107 repo {repo.url} "
+                        f"uses tag rev {rev!r} instead of a 40-char commit SHA — run `pre-commit autoupdate --freeze`"
+                    )
 
         lint_seen_at: int | None = None
         for idx, hook in enumerate(repo.hooks):
@@ -383,10 +395,21 @@ def main() -> int:
                         "the hook silently won't run"
                     )
 
-    if tag_pinned:
+    if tag_pinned and not args.require_sha:
         notes.append(
             f"{path}: N201 {tag_pinned} repo(s) pinned by tag — fine for most repos; "
             "`pre-commit autoupdate --freeze` pins full SHAs (tags can be re-pointed)"
+        )
+
+    all_hook_ids = {h.hook_id.lower() for r in repos for h in r.hooks}
+    has_secret_hook = any(
+        hid == "detect-private-key" or "gitleaks" in hid or "trufflehog" in hid
+        for hid in all_hook_ids
+    )
+    if not has_secret_hook:
+        notes.append(
+            f"{path}: N203 no local secret-detection hook configured — consider adding "
+            "`detect-private-key` (pre-commit-hooks) or `gitleaks`"
         )
 
     for line in errors:

@@ -90,20 +90,23 @@ jobs:
       - uses: github/codeql-action/analyze@<commit-sha>     # vX.Y.Z
 ```
 
-## Scheduled `pip-audit` Workflow
+## Lockfile `pip-audit` Workflow (PR + Scheduled)
 
-Notice the **hyphenated** standalone PyPA binary `pip-audit` (not `pip audit`, which does not exist):
+Notice the **hyphenated** standalone PyPA binary `pip-audit` (not `pip audit`, which does not exist). Run on `pull_request` (when lockfiles change) as well as on a weekly schedule so newly introduced CVEs block PRs before merge:
 
 ```yaml
 # .github/workflows/dep-audit.yml
 name: dep-audit
 on:
+  pull_request:
+    paths: ["pyproject.toml", "uv.lock", "pylock.toml", "requirements*.txt"]
   schedule: [{ cron: "0 5 * * 1" }]
   workflow_dispatch:
 permissions: {}
 jobs:
   pip-audit:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -114,6 +117,29 @@ jobs:
       - run: uv export --locked --format requirements-txt --no-emit-project -o audit-req.txt
       - run: uvx --from pip-audit==2.10.1 pip-audit -r audit-req.txt --no-deps
         # ==2.10.1 is an example pin — substitute the current verified PyPI release
+```
+
+## Container Image Scanning (Trivy / Grype) & OCI Provenance Attestation
+
+For containerized web services, pin base images by `@sha256:...` digest, scan
+built images for OS and Python CVEs (ignoring unfixed noise if desired), and
+attest pushed OCI image digests:
+
+```yaml
+# Scan a locally built image with Trivy (or substitute anchore/scan-action for Grype)
+  - uses: aquasecurity/trivy-action@<commit-sha>  # vX.Y.Z
+    with:
+      image-ref: "myapp:${{ github.sha }}"
+      format: "sarif"
+      output: "trivy-results.sarif"
+      severity: "HIGH,CRITICAL"
+      ignore-unfixed: true
+      exit-code: "1"
+  - uses: actions/attest@<commit-sha>             # vX.Y.Z
+    with:
+      subject-name: "ghcr.io/${{ github.repository }}"
+      subject-digest: "${{ steps.build.outputs.digest }}"
+      push-to-registry: true
 ```
 
 ## OpenSSF Scorecard
@@ -166,7 +192,7 @@ uvx --from cyclonedx-bom==7.3.1 cyclonedx-py requirements "$tmp_sbom" -o sbom.cd
 
 ## Release Attestations & Consumer Verification
 
-Pair build provenance with [python-release-pipeline](../../../07-tooling-and-packaging/python-release-pipeline/SKILL.md):
+Pair build provenance with [python-release-pipeline](../../../../extensions/python-release-pipeline/SKILL.md):
 
 ```yaml
 permissions:

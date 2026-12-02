@@ -6,9 +6,10 @@ A valid client certificate signed by your internal CA proves the caller is *some
 
 ```python
 from collections.abc import Iterable
+from typing import Any
 
 
-def extract_spiffe_uris(peer_cert: dict) -> list[str]:
+def extract_spiffe_uris(peer_cert: dict[str, Any]) -> list[str]:
     sans: Iterable[tuple[str, str]] = peer_cert.get("subjectAltName", ())
     return [val for kind, val in sans if kind == "URI" and val.startswith("spiffe://")]
 ```
@@ -24,4 +25,4 @@ def extract_spiffe_uris(peer_cert: dict) -> list[str]:
 - **SPIRE Server datastore:** Use managed PostgreSQL with TLS — **never** `sqlite3` or `KeyManager "memory"` in production (those are strictly local-dev examples).
 - **Upstream CA:** Back intermediate CAs with Cloud KMS / HSM / Vault PKI rather than unencrypted disk keys.
 - **Pin images by digest** (`@sha256:...`) and keep versions current (avoid stale tags like `spire-agent:1.8.0`).
-- **FIPS 140-3 environments:** Verify OpenSSL FIPS provider and `truststore` integration using [python-crypto-and-fips-audit](../../../skills/08-security/python-crypto-and-fips-audit/SKILL.md).
+- **FIPS 140-3 environments:** Verify OpenSSL FIPS provider and `truststore` integration using [python-fips-140-3-audit](../../python-fips-140-3-audit/SKILL.md).

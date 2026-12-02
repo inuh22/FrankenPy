@@ -4,8 +4,8 @@
 
 | Checker | Best Fit | Notes |
 |---|---|---|
-| **`mypy`** | Django (`django-stubs`), SQLAlchemy 2, Pydantic plugin users, broad ecosystem parity | Mature plugin API; strict mode catches untyped defs, implicit `Any`, and unused ignores. |
-| **`pyright` / `basedpyright`** | Fast strict inference, zero-plugin pure Python & FastAPI/Pydantic v2 repos | `basedpyright` adds stricter defaults and baseline files for gradual adoption. |
+| **`mypy`** | Django (`django-stubs` + `djangorestframework-stubs`), Pydantic plugin users, broad ecosystem parity | Mature plugin API; SQLAlchemy 2.x uses native `Mapped[...]` typing (no legacy 1.4 plugin needed). |
+| **`pyright` / `basedpyright`** | Fast strict inference, zero-plugin pure Python, FastAPI (`Annotated[T, Depends(...)]`), Pydantic v2 & SQLAlchemy 2.x | `basedpyright` adds stricter defaults and baseline files for gradual adoption. |
 | **`ty` / `Pyrefly`** | Opt-in fast local feedback or experimental Rust-checker evaluation | Confirm diagnostic parity before relying on either as a sole CI merge gate. |
 
 Always pin your checker in `[dependency-groups] dev` and lock it in `uv.lock` so CI doesn't randomly break on checker releases.
@@ -18,6 +18,15 @@ python_version = "3.11"
 strict = true
 warn_unreachable = true
 enable_error_code = ["ignore-without-code", "redundant-expr", "truthy-bool"]
+exclude = ["migrations/"]
+
+# Django projects: enable django-stubs (and djangorestframework-stubs if using DRF)
+# plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+# [tool.django-stubs]
+# django_settings_module = "config.settings.base"
+
+# FastAPI + Pydantic v2 projects: SQLAlchemy 2.x works natively without plugins;
+# add `plugins = ["pydantic.mypy"]` if you rely on strict Pydantic init checks.
 
 # Ratchet example for migrating legacy modules gradually:
 [[tool.mypy.overrides]]
@@ -31,7 +40,8 @@ disallow_untyped_defs = false
 [tool.pyright]
 pythonVersion = "3.11"
 typeCheckingMode = "strict"
-include = ["src", "tests"]
+include = ["app", "tests"]  # or ["src", "tests"] for libraries
+exclude = ["**/migrations/**"]
 ```
 
 ## Strictness Ratchet Rules
