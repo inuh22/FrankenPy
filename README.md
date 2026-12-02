@@ -151,10 +151,11 @@ discovered by skill-capable AI coding agents.
 #### Option 1 — Quick Installer (Recommended, Cross-Platform: Linux, macOS, Windows)
 
 FrankenPy ships a pure Python 3.11+ stdlib installer ([install.py](install.py))
-plus a thin POSIX wrapper ([install.sh](install.sh)). It manages a local
-FrankenPy checkout (default `~/.local/share/frankenpy` on Linux/macOS or
+plus a thin POSIX wrapper ([install.sh](install.sh)). By default, it manages a
+local FrankenPy checkout (`~/.local/share/frankenpy` on Linux/macOS or
 `%LOCALAPPDATA%\frankenpy` on Windows) so all relative links (`GUARDRAILS.md`,
-`SOURCES.md`, `NOTICE`) stay intact, and symlinks only the tracks you choose.
+`SOURCES.md`, `NOTICE`) stay intact, and symlinks the **31 Core web-development
+skills** into **`.agents/skills/`** (or `~/.agents/skills/` with `--scope user`).
 
 **Linux / macOS / WSL (Netdata-style download-then-run):**
 
@@ -163,18 +164,18 @@ FrankenPy checkout (default `~/.local/share/frankenpy` on Linux/macOS or
 curl -fsSL https://raw.githubusercontent.com/inuh22/FrankenPy/main/install.sh -o /tmp/frankenpy-install.sh
 
 # 2. Preview planned changes without modifying disk (--dry-run)
-sh /tmp/frankenpy-install.sh --agent claude --scope user --dry-run
+sh /tmp/frankenpy-install.sh --dry-run
 
-# 3. Install the 31 Core web-development skills
-sh /tmp/frankenpy-install.sh --agent claude --scope user
+# 3. Install the 31 Core web-development skills into ./.agents/skills/ (add --scope user for ~/.agents/skills/)
+sh /tmp/frankenpy-install.sh
 ```
 
 **Windows (PowerShell — pure Python 3.11+, zero dependencies):**
 
 ```powershell
 curl.exe -fsSL https://raw.githubusercontent.com/inuh22/FrankenPy/main/install.py -o "$env:TEMP\frankenpy-install.py"
-python "$env:TEMP\frankenpy-install.py" --agent claude --scope user --dry-run
-python "$env:TEMP\frankenpy-install.py" --agent claude --scope user
+python "$env:TEMP\frankenpy-install.py" --dry-run
+python "$env:TEMP\frankenpy-install.py"
 ```
 
 *(On Windows, directory symlinks require Windows Developer Mode, an elevated
@@ -187,26 +188,29 @@ shell, or WSL.)*
 # List all 44 skills by track (31 Core, 7 Optional Extensions, 6 Native Extensions)
 python3 install.py --list
 
-# Install 31 Core skills into the current project for Codex / Gemini / Claude / all
-python3 install.py --agent codex --scope project
+# Install user-wide into ~/.agents/skills/ (default agent is `agents` -> .agents/skills)
+python3 install.py --scope user
+
+# Target Claude Code (.claude/skills), Gemini CLI (.gemini/skills), or all three
+python3 install.py --agent claude --scope user
 python3 install.py --agent gemini --scope project
 python3 install.py --agent all --scope project
 
 # Add specific Optional or Native Extensions alongside Core
-python3 install.py --agent claude --scope user \
+python3 install.py --scope user \
   --extension python-fips-140-3-audit \
   --extension python-mtls-security \
   --native python-free-threaded-concurrency
 
 # Install all 44 skills, or pin a specific Git ref / commit SHA
-python3 install.py --agent claude --scope user --all
-python3 install.py --agent claude --scope user --ref <tag-or-40-char-sha>
+python3 install.py --scope user --all
+python3 install.py --scope user --ref <tag-or-40-char-sha>
 
 # Fast-forward the managed checkout and refresh symlinks
-python3 install.py --agent claude --scope user --update
+python3 install.py --scope user --update
 
 # Safely remove ONLY FrankenPy symlinks (never touches your own skills)
-python3 install.py --agent claude --scope user --uninstall
+python3 install.py --scope user --uninstall
 ```
 
 #### Option 2 — Manual Symlink from a Local Checkout

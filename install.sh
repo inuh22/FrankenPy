@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Juni (inuh22)
 # Thin POSIX wrapper for FrankenPy's cross-platform pure-stdlib install.py.
-# Usage (local checkout):    ./install.sh --agent claude --scope user
+# Usage (local checkout):    ./install.sh --scope user
 # Usage (Netdata-style):
 #   curl -fsSL https://raw.githubusercontent.com/inuh22/FrankenPy/main/install.sh -o /tmp/frankenpy-install.sh
 #   sh /tmp/frankenpy-install.sh --dry-run
