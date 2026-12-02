@@ -80,9 +80,13 @@ def access_label(level: Literal["ro", "rw"]) -> str:
 - **Applications & internal packages:** Pick **one** pinned primary checker as
   the CI gate so rules don't fight each other:
   - **`mypy`** (pinned in `[dependency-groups]` / `uv.lock`) when using
-    Django (`django-stubs`), SQLAlchemy 2, or Pydantic plugins.
-  - **`pyright` / `basedpyright`** when you want fast, strict inference without
-    plugin overhead.
+    Django (`django-stubs` plugin) or Pydantic (`pydantic.mypy` plugin).
+    *(Note: **SQLAlchemy 2.x** provides native PEP 484 typing via `Mapped[...]`
+    and `mapped_column()` — do **not** install the legacy SQLAlchemy 1.4 mypy
+    plugin.)*
+  - **`pyright` / `basedpyright`** when you want fast, strict inference for
+    FastAPI (`Annotated[T, Depends(...)]`), Pydantic v2, and SQLAlchemy 2.x
+    without plugin overhead.
   - **`ty` / `Pyrefly`** are fast opt-in Rust checkers — evaluate explicitly
     before making them a solo merge gate while diagnostics mature.
 - **Strictness ratchet:** Turn on strict mode globally for new projects; for
@@ -91,10 +95,12 @@ def access_label(level: Literal["ro", "rw"]) -> str:
   errors with bare `# type: ignore` — use specific codes (`# type: ignore[arg-type]`)
   with a brief reason.
 
-## 3. Shipping Typed Libraries (PEP 561 & `.pyi` Stubs)
+## 3. Shipping Typed Libraries (PEP 561 & `.pyi` Stubs — Publishable Libraries Only)
 
-For libraries consumed by downstream users (where consumers may run mypy,
-pyright, or other checkers):
+Skip this section (and `scripts/check_py_typed.py`) for deployed web
+applications (`[tool.uv] package = false`). For **publishable libraries**
+consumed by downstream users (where consumers may run mypy, pyright, or other
+checkers):
 1. Ship an empty `src/<pkg>/py.typed` marker and confirm it lands in **both**
    the wheel and sdist using the bundled verifier:
    ```bash
@@ -102,7 +108,7 @@ pyright, or other checkers):
    ```
 2. For compiled extensions (`nanobind`, `pybind11`, `PyO3`, `Cython`), generate
    `.pyi` stubs during the build and verify them against the runtime binary with
-   `mypy.stubtest` and `pyright --verifytypes <pkg>`.
+   `uv run stubtest <pkg>` and `uv run pyright --verifytypes <pkg>`.
 3. While apps gate on one primary checker, **published libraries** should test
    public-API stub compatibility across both `mypy` and `pyright` in CI.
 

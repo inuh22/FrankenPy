@@ -77,8 +77,9 @@ FrankenPy follows the same security policies it prescribes across its skills:
   reported and fixed directly without requiring a live exploit against
   production targets.
 - **Policy C (General AppSec vs. FIPS 140-3):** General application examples use
-  modern primitives (Argon2id, `pyca/cryptography` AEAD); FIPS-regulated
-  guidance is kept explicitly scoped in
-  [python-crypto-and-fips-audit](skills/08-security/python-crypto-and-fips-audit/SKILL.md).
+  modern primitives (Argon2id, `pyca/cryptography` AEAD in
+  [python-web-cryptography](skills/08-security/python-web-cryptography/SKILL.md));
+  FIPS-regulated guidance is kept explicitly scoped in
+  [python-fips-140-3-audit](extensions/python-fips-140-3-audit/SKILL.md).
 - **Operational Safety:** Bundled helper scripts are read-only by design and all
   skills honor [GUARDRAILS.md](GUARDRAILS.md).

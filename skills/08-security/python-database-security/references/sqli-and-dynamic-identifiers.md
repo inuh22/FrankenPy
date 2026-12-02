@@ -63,7 +63,26 @@ def search_products(db, query_term: str):
     return db.scalars(stmt).all()
 ```
 
-## ORM Pitfalls
+## ORM Pitfalls (SQLAlchemy & Django ORM)
 
 - Avoid Django `QuerySet.extra()`, raw `RawSQL()` with interpolated strings, and SQLAlchemy `text(f"...")`.
+- **Django `.filter(**untrusted_dict)` relation traversal (CWE-200):** Never unpack user-supplied query-param dicts directly into `Model.objects.filter(**params)`. Attackers can traverse relations (`author__password__startswith="argon2"`) to exfiltrate sensitive fields via timing/boolean oracle queries. Always map query parameters through an explicit field allowlist (or `django-filter` with explicit `fields = [...]`).
+- **Django dynamic `order_by()`:** Validate sort keys against an explicit allowlist before calling `qs.order_by(...)`:
+
+```python
+ALLOWED_DJANGO_SORTS = {
+    "created_at": "created_at",
+    "-created_at": "-created_at",
+    "total_cents": "total_cents",
+    "-total_cents": "-total_cents",
+}
+
+
+def safe_order_queryset(qs, raw_sort: str | None):
+    order_field = ALLOWED_DJANGO_SORTS.get(raw_sort or "-created_at")
+    if order_field is None:
+        raise ValueError(f"Unsupported sort key: {raw_sort!r}")
+    return qs.order_by(order_field, "-id")
+```
+
 - Even inside `ORDER BY` or JSONB path selectors (`->`), validate keys against a strict schema or allowlist.

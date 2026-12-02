@@ -86,6 +86,13 @@ async def test_activity_isolated() -> None:
   `datetime.now()`, `random`, `uuid.uuid4()`, or direct network/disk I/O inside
   `@workflow.defn` code — use `workflow.now()`, `workflow.uuid4()`, and
   activities.
+- **Sync activities & CI test-server caching:** When testing synchronous
+  (`def`) activities in an in-process `Worker`, pass
+  `activity_executor=ThreadPoolExecutor(...)` (Temporal requires an executor for
+  non-`async def` activities). Note that `WorkflowEnvironment.start_time_skipping()`
+  downloads an ephemeral Temporal test-server binary on first run unless
+  preinstalled or cached (`test_server_existing_path` / `dev_server_download_version`)
+  — cache the binary or run in a CI image that pre-bundles it for air-gapped runners.
 - **Target ≥ 80% branch coverage** across workflows and activities using
   [python-test-infrastructure](../../skills/04-testing/python-test-infrastructure/SKILL.md).
 

@@ -21,30 +21,31 @@ domain/ports-and-adapters architecture in
 CI workflows in
 [python-ci-github-actions](../../07-tooling-and-packaging/python-ci-github-actions/SKILL.md).
 
-## 1. Default to `src/` Layout
+## 1. Choose the Right Layout: Web App vs. Library (`src/`)
 
-Use `src/<package_name>/` for libraries, CLIs, and multi-module services (per
-the PyPA Packaging User Guide). It prevents accidental imports from the working
-directory during tests so `pytest` validates the actually installed package
-(including `py.typed` and package data).
+- **FastAPI / Starlette Web Apps (`[tool.uv] package = false`):** Place
+  application code in `app/` (`main.py`, `config.py`, `db.py`, `routers/`,
+  `services/`, `models/`, `schemas/`) alongside `alembic/` and `tests/` at the
+  repository root.
+- **Django Web Apps:** Keep `manage.py`, `config/` (`settings/`, `urls.py`,
+  `wsgi.py`, `asgi.py`), domain Django apps (`orders/`, `accounts/`), and
+  `tests/` cleanly separated at the repository root.
+- **Installable Libraries & CLIs:** Default to **`src/<package_name>/`** (per
+  the PyPA Packaging User Guide) so `pytest` always imports the installed
+  distribution (catching missing `py.typed` and package data).
 
 ```text
-my-project/
-├── pyproject.toml
-├── uv.lock
-├── README.md
-├── LICENSE
-├── SECURITY.md
-├── .gitignore
-├── src/
-│   └── my_package/
-│       ├── __init__.py       # lightweight public exports + __all__
-│       ├── py.typed          # PEP 561 marker for typed libraries
-│       ├── _internal.py      # private implementation details
-│       └── domain.py
-└── tests/
-    ├── conftest.py
-    └── test_domain.py
+# FastAPI web app layout        |  # Publishable library layout (src/)
+my-web-app/                     |  my-library/
+├── pyproject.toml (package=false) ├── pyproject.toml
+├── uv.lock                     |  ├── uv.lock
+├── .python-version             |  ├── README.md / LICENSE / SECURITY.md
+├── alembic/                    |  ├── src/my_package/
+├── app/                        |  │   ├── __init__.py  (__all__)
+│   ├── main.py                 |  │   ├── py.typed
+│   ├── routers/                |  │   └── _internal.py
+│   └── services/               |  └── tests/
+└── tests/                      |      └── test_domain.py
 ```
 
 ## 2. Module Cohesion & Import Hygiene
@@ -77,8 +78,10 @@ Before publishing or scaffolding a new project:
 ## 4. Repository Health Audit Checklist
 
 When auditing an existing Python repository, check:
-- Layout & packaging: `src/` layout, `pyproject.toml` with `requires-python = ">=3.11"`,
-  committed lockfile (`uv.lock` or `pylock.toml`).
+- Layout & packaging: `src/<package>/` layout for installable libraries/CLIs (or
+  clean `app/` / Django `config/` layout for deployed web apps), `pyproject.toml`
+  with `requires-python = ">=3.11"`, committed lockfile (`uv.lock` or
+  `pylock.toml`).
 - Quality gates: Ruff config, pinned static type checker, pytest with branch
   coverage.
 - Security baseline: `SECURITY.md`, no committed `.env`/secrets, dependency

@@ -16,6 +16,8 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) first.
 
 **Boundaries:** SQL query plans, indexing, and ORM N+1 optimization live in
 [python-database-engineering](../python-database-engineering/SKILL.md);
+Gunicorn/Uvicorn/Nginx deployment tuning in
+[python-web-deployment](../../07-tooling-and-packaging/python-web-deployment/SKILL.md);
 C/C++/nanobind native extensions in
 `../../../native-extensions/`; `asyncio` correctness in
 [python-async-concurrency](../../03-async/python-async-concurrency/SKILL.md).
@@ -52,8 +54,25 @@ C/C++/nanobind native extensions in
     keys causes OOM DoS**.
   - Never decorate instance methods directly with `@lru_cache` (the cache key
     retains strong references to `self`, preventing garbage collection).
+  - **Multi-worker web warning:** In-memory caches (`@lru_cache`, module dicts)
+    are **per-worker process** — under Gunicorn/Uvicorn with `N` workers, memory
+    multiplies by `N` and invalidations never propagate across workers; use
+    Redis for shared or invalidatable web caches.
 
-## 3. API Load Testing & Security Guardrails
+## 3. Web-Layer Hot Paths (FastAPI / Django)
+
+- **Reuse outbound HTTP pools:** Instantiate one `httpx.AsyncClient` in FastAPI
+  `lifespan` (or shared `httpx.Client` / `urllib3` pool in WSGI) instead of
+  opening a fresh TCP+TLS handshake per request.
+- **Size workers & threadpools deliberately:** Match Gunicorn/Uvicorn worker
+  counts to CPU cores and DB connection pool budgets; remember FastAPI sync
+  `def` routes share AnyIO's default 40-thread pool (tune only after measuring
+  threadpool saturation).
+- **Stream large payloads:** Return `StreamingResponse` / Django
+  `StreamingHttpResponse` for CSV/report exports and large downloads rather than
+  buffering entire responses in worker RAM.
+
+## 4. API Load Testing & Security Guardrails
 
 - Model realistic traffic mixes and measure **p50 / p95 / p99 latency, error
   rate, and saturation** with `locust` or `k6`.

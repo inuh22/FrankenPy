@@ -22,9 +22,21 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) for shared operating rul
 - **Repo-level GitHub secret scanning, push protection, Dependabot, or CODEOWNERS** — see
   [`python-supply-chain-security`](../python-supply-chain-security/SKILL.md).
 - **PyPI Trusted Publishing release pipelines** — see
-  [`python-release-pipeline`](../../07-tooling-and-packaging/python-release-pipeline/SKILL.md).
+  [`python-release-pipeline`](../../../extensions/python-release-pipeline/SKILL.md).
 - **Structured logging & PII redaction pipelines** — see
   [`python-security-logging-and-errors`](../python-security-logging-and-errors/SKILL.md).
+
+## 0. Deployment-Tier Secrets Matrix (Proportionality Guide)
+
+Choose secret storage proportional to your deployment environment — never force
+HashiCorp Vault onto a single-service PaaS app, and never commit `.env` files
+at any tier:
+
+| Deployment Tier | Recommended Secret Delivery | Local / Prod Guardrail |
+| --- | --- | --- |
+| **Tier 1 — Local Development** | Gitignored `.env` loaded via `uv run --env-file .env` (commit `.env.example` with dummy values only) | Never bake `.env` into Docker images; keep `env_file=None` in prod `BaseSettings` |
+| **Tier 2 — PaaS / Docker Compose / VPS** | Platform encrypted env vars or Docker tmpfs secret files mounted at `/run/secrets/<app>/` | Read via `SecretStr` + `secrets_dir` or Django `os.environ[...]`; rotate via dual keys (`SECRET_KEY_FALLBACKS`) |
+| **Tier 3 — Enterprise / Multi-Service Cloud** | AWS Secrets Manager / GCP Secret Manager / HashiCorp Vault + **OIDC federation** | Dynamic short-lived DB credentials or 4-step dual-credential rotation; zero static CI keys |
 
 ## 1. Typed Settings with `SecretStr` & Lazy Startup Validation
 
@@ -46,35 +58,11 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) for shared operating rul
    containing other services' secrets or Kubernetes `..data` metadata, set
    `extra="ignore"` (or filter via a custom `SecretsSettingsSource`).
 
-```python
-from functools import lru_cache
-from pathlib import Path
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
-
-_APP_SECRETS_DIR = Path("/run/secrets/myapp")
-
-
-class AppSettings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_prefix="APP_",
-        env_file=None,  # load .env only in explicit local dev entrypoints, never in prod images
-        env_file_encoding="utf-8",
-        secrets_dir=_APP_SECRETS_DIR if _APP_SECRETS_DIR.is_dir() else None,
-        extra="forbid",  # safe with an app-dedicated secrets_dir; use extra="ignore" for shared /run/secrets
-        frozen=True,
-    )
-
-    database_url: SecretStr
-    jwt_signing_key: SecretStr
-    debug: bool = Field(default=False)
-
-
-@lru_cache(maxsize=1)
-def get_settings() -> AppSettings:
-    """Load and validate settings on demand (call in app startup, not import)."""
-    return AppSettings()
-```
+> **Canonical Implementation:** Copy the tested `AppSettings` (`SecretStr`,
+> `env_file=None`, `frozen=True`, app-dedicated `/run/secrets/myapp`, lazy
+> `get_settings()`), FastAPI `lifespan` validation, and Django
+> `SECRET_KEY_FALLBACKS` rotation recipe from
+> [`references/pydantic-settings-and-secretstr.md`](references/pydantic-settings-and-secretstr.md).
 
 ## 2. CI/CD Secrets Hygiene & OIDC Federation
 
@@ -84,7 +72,7 @@ def get_settings() -> AppSettings:
     `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`).
   - **HashiCorp Vault:** JWT/OIDC auth method (`method: jwt`, `role: ...`) —
     never static root or long-lived `VAULT_TOKEN`.
-  - **PyPI:** OIDC Trusted Publishers (see [`python-release-pipeline`](../../07-tooling-and-packaging/python-release-pipeline/SKILL.md)).
+  - **PyPI:** OIDC Trusted Publishers (see [`python-release-pipeline`](../../../extensions/python-release-pipeline/SKILL.md)).
 - **Bind secrets strictly via `env:`**, never interpolated directly into `run:`
   via `${{ secrets.* }}` (prevents both secret exposure and shell injection),
   and **never `echo` secrets** in workflow logs.
@@ -155,10 +143,13 @@ If a secret is ever committed, logged, or exposed:
 
 ---
 
-*Provenance & Attribution: Consolidated and security-remediated from
-`software-engineering-skills` (`python-configuration` & `secrets-management`,
-MIT, Wesley Egberto), `agent-skills-standard` (`python-security` &
-`common-git-collaboration`, MIT, Hoang Nguyen), and `paldom/python-skills`
-(`python-supply-chain`, MIT, Paldom). Remediated SEC-10 (CI secret echo, static
-cloud/Vault tokens, single-step DB rotation), SEC-11 (`SecretStr`), and TC-02
-(lazy startup factory). See [`../../../SOURCES.md`](../../../SOURCES.md).*
+*License & Provenance: Distributed under the MIT License
+([`LICENSES/MIT.txt`](../../../LICENSES/MIT.txt)). Consolidated and
+security-remediated from `software-engineering-skills` (`python-configuration`
+& `secrets-management`, MIT, Wesley Egberto), `agent-skills-standard`
+(`python-security` & `common-git-collaboration`, MIT, Hoang Nguyen), and
+`paldom/python-skills` (`python-supply-chain`, MIT, Paldom). Remediated SEC-10
+(CI secret echo, static cloud/Vault tokens, single-step DB rotation), SEC-11
+(`SecretStr`), and TC-02 (lazy startup factory). See
+[`../../../SOURCES.md`](../../../SOURCES.md) and
+[`../../../NOTICE`](../../../NOTICE).*

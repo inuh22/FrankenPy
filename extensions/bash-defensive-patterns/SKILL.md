@@ -54,13 +54,29 @@ use a distinct variable like `WORK_DIR` so child tools don't break.)*
   ```bash
   while IFS= read -r -d '' file; do
       printf 'Found: %s\n' "$file"
-  done < <(find "$input_dir" -maxdepth 1 -type f -print0)
+  done < <(find "./${input_dir#./}" -maxdepth 1 -type f -print0)
   ```
 - Prefer `printf '%s\n' "$val"` over `echo "$val"` (`echo` mangles flags like
   `-n` or `-e` and backslashes).
 - Use `command -v tool >/dev/null 2>&1` instead of non-portable `which`.
 
-## 3. Security Guardrails for Shell Scripts
+## 3. Docker Entrypoints & PID-1 Signal Forwarding (`exec "$@"`)
+
+In containerized Python web apps (see
+[`python-web-deployment`](../../skills/07-tooling-and-packaging/python-web-deployment/SKILL.md)),
+a shell `ENTRYPOINT` script running as PID 1 swallows `SIGTERM` unless it
+replaces itself with the application server via `exec "$@"`:
+
+```bash
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Perform lightweight container setup here (never run multi-worker DB migrations on boot),
+# then replace PID 1 with Gunicorn/Uvicorn so SIGTERM triggers graceful shutdown:
+exec "$@"
+```
+
+## 4. Security Guardrails for Shell Scripts
 
 - **NEVER `eval` untrusted strings** or interpolate untrusted GitHub Actions
   `${{ ... }}` expressions directly into bash code.

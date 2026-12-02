@@ -60,10 +60,13 @@ allowlist** (and compose with `psycopg.sql.Identifier` / SQLAlchemy column
 objects).
 
 ```python
-from psycopg import sql
-from sqlalchemy import asc, desc
+from typing import Any
 
-_SORT_COLUMNS: dict[str, object] = {
+from psycopg import sql
+from sqlalchemy import Select, asc, desc, select
+from sqlalchemy.sql.elements import ColumnElement
+
+_SORT_COLUMNS: dict[str, ColumnElement[Any]] = {
     "created_at": Order.created_at,
     "total_cents": Order.total_cents,
 }
@@ -105,9 +108,19 @@ def safe_psycopg_dynamic_query(column_name: str) -> sql.Composed:
 
 ## 4. Multi-Tenant Isolation & PostgreSQL Row-Level Security (RLS)
 
-Application-layer `WHERE tenant_id = :tid` checks are necessary but fragile
-alone (one forgotten filter leaks cross-tenant data). Pair them with
-**PostgreSQL RLS** enforced inside migrations:
+Choose the isolation layer proportional to your tenancy model (never skip
+application-layer ownership filters + negative BOLA tests):
+
+| Application Model | Required Control |
+| --- | --- |
+| **Single-tenant / B2C user-owned data** | Mandatory `WHERE owner_id = :user_id` on every query/ViewSet (`get_queryset()`) + automated negative cross-user BOLA tests (`403`/`404`). RLS is optional. |
+| **B2B multi-tenant SaaS (shared tables)** | Application `WHERE tenant_id = :tid` filters **PLUS** PostgreSQL **RLS** with transaction-scoped `SET LOCAL` (`set_config(..., true)`) as defense in depth. |
+
+When enabling **PostgreSQL RLS** inside migrations (for B2B multi-tenant tables;
+note that pre-auth lookup tables like login `users` or `sessions` typically need
+a dedicated narrowly scoped policy or non-RLS lookup role, and `AsyncSession` /
+PgBouncer transaction pooling require `SET LOCAL` inside an active transaction —
+see [references/postgresql-rls-and-least-privilege.md](references/postgresql-rls-and-least-privilege.md)):
 
 ```sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;

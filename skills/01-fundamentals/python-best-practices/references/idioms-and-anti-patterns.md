@@ -7,7 +7,8 @@
 | `def append_tag(tag, tags=[]):` | Default list is created once at function definition and mutated across calls | `def append_tag(tag: str, tags: list[str] \| None = None) -> list[str]: target = [] if tags is None else list(tags); target.append(tag); return target` |
 | `datetime.utcnow()` | Returns a timezone-naive datetime; deprecated starting in Python 3.12 | `datetime.now(UTC)` (3.11+) or `datetime.now(timezone.utc)` |
 | `isinstance(x, int)` before `isinstance(x, bool)` | `bool` is a subclass of `int`, so `True`/`False` match `int` checks | Test `isinstance(x, bool)` first when differentiating booleans from integers |
-| `settings = Settings()` at module top level | Triggers I/O and crashes during test imports or CLI `--help` | Load lazily via `@lru_cache(maxsize=1) def get_settings() -> Settings:` |
+| `settings = Settings()` at module top level | Triggers I/O and crashes during test imports or CLI `--help` | Load lazily via `@lru_cache(maxsize=1) def get_settings() -> Settings:` and call `get_settings.cache_clear()` in test fixtures (`monkeypatch` + teardown) |
+| `float` for money/prices (`0.1 + 0.2`) | Binary floating-point rounding drift in invoices/balances | Use `decimal.Decimal` or integer minor units (`total_cents: int`) |
 | Blanket `from __future__ import annotations` | Postpones annotations to strings, breaking runtime inspection in Pydantic/FastAPI unless rebuilt; superseded by PEP 649 in Python 3.14+ | Use selectively only where forward references or `TYPE_CHECKING` imports require it |
 | `random.choices(...)` for tokens or secrets | Mersenne Twister is non-cryptographic and predictable | `secrets.token_urlsafe(32)` / `secrets.choice(...)` |
 | `yaml.load(text)` | Permits arbitrary Python object construction | `yaml.safe_load(text)` |

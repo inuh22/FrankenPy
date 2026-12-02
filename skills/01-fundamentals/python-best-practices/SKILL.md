@@ -50,9 +50,14 @@ deep security threat models in
   enumerations, and `typing.NewType` to distinguish semantically different IDs
   (`AccountId` vs `InvoiceId`).
 - **Untrusted external payloads:** Validate JSON, HTTP, CLI, and environment
-  data at the boundary with **Pydantic v2** (`ConfigDict(extra="forbid")`,
-  `model_validate()`, `model_validate(..., from_attributes=True)` — never
-  deprecated Pydantic v1 `.from_orm()`).
+  data at the boundary with **Pydantic v2** (`ConfigDict(extra="forbid")` on
+  strict API request/command schemas; use `extra="ignore"` intentionally when
+  consuming forward-compatible third-party webhook/event payloads), using
+  `model_validate()` and `model_validate(..., from_attributes=True)` — never
+  deprecated Pydantic v1 `.from_orm()`.
+- **Monetary values:** Represent currency amounts as exact `decimal.Decimal`
+  (quantized with explicit rounding) or integer minor units (`total_cents: int`
+  + ISO 4217 currency code) — **never** binary `float`.
 - **Modern ORM usage (SQLAlchemy 2.x):** Use `session.get(Model, pk)` and
   `select(Model)` — never legacy 1.x `session.query(Model).get(pk)`.
 - **Type annotation syntax & version gates:**
@@ -69,7 +74,7 @@ deep security threat models in
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import NewType
+from typing import NewType, Self
 
 InvoiceId = NewType("InvoiceId", str)
 
@@ -87,7 +92,7 @@ class InvoiceSnapshot:
     recorded_at: datetime
 
     @classmethod
-    def create_draft(cls, invoice_id: InvoiceId) -> "InvoiceSnapshot":
+    def create_draft(cls, invoice_id: InvoiceId) -> Self:
         return cls(
             invoice_id=invoice_id,
             state=InvoiceState.DRAFT,

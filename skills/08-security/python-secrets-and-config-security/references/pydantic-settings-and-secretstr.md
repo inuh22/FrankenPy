@@ -40,3 +40,26 @@ def get_settings() -> AppSettings:
 3. **Never ship `.env` in builds or containers:** Add `.env`, `.env.*` (except `.env.example` with dummy placeholders) to `.gitignore` and `.dockerignore`.
 4. **Testing with `get_settings()`:** Override via FastAPI `app.dependency_overrides[get_settings]` or call `get_settings.cache_clear()` in test fixtures rather than mutating globals.
 5. **Strict validation:** Pair `extra="forbid"` (with an app-dedicated `secrets_dir`) and explicit bounds (`ge=`, `le=`, `pattern=`) so misconfigured secrets or typos fail fast at startup instead of silently falling back to insecure defaults.
+
+## Framework Wiring: FastAPI `lifespan` & Django `SECRET_KEY_FALLBACKS`
+
+- **FastAPI startup fail-fast:** Call `settings = get_settings()` inside your
+  `@asynccontextmanager lifespan(app)` so missing/malformed secrets abort boot
+  immediately without breaking `pytest` import collection.
+- **Django zero-downtime key rotation (`SECRET_KEY_FALLBACKS`):** Never rotate
+  Django's `SECRET_KEY` in a single hard cutover (it immediately invalidates
+  all active sessions, CSRF cookies, and password-reset tokens). Prepend the
+  new key as `SECRET_KEY` and keep the previous key in `SECRET_KEY_FALLBACKS`
+  until existing tokens expire:
+
+```python
+# Django settings/production.py
+import os
+
+SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
+SECRET_KEY_FALLBACKS = [
+    key.strip()
+    for key in os.environ.get("DJANGO_SECRET_KEY_FALLBACKS", "").split(",")
+    if key.strip()
+]
+```

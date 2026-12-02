@@ -29,6 +29,7 @@ def benchmark(fn: Callable[[], object], *, rounds: int = 5) -> list[float]:
   ```bash
   py-spy record -o flamegraph.svg --pid <PID> --duration 30
   ```
+  *(In hardened Docker/Kubernetes containers, attaching to a running PID requires `SYS_PTRACE` (`--cap-add=SYS_PTRACE`) or an ephemeral debug sidecar sharing the PID namespace — never grant `CAP_SYS_PTRACE` permanently to normal production web containers.)*
 - **Stdlib zero-overhead sampling (Python 3.15+):**
   ```bash
   python3 -m profiling.sampling run app_bench.py

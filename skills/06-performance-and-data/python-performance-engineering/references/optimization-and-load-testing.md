@@ -22,6 +22,7 @@ def normalize_currency_code(raw: str) -> str:
 
 - Always bound in-memory caches with an explicit `maxsize` (never `maxsize=None` or `@cache` on user-controlled inputs).
 - Do not place `@lru_cache` directly on instance methods because the cache retains `self` references until eviction.
+- In multi-worker Gunicorn/Uvicorn deployments, in-process caches are isolated per worker (never shared across processes); use Redis for shared caching, rate limits, or invalidatable state.
 
 ## Load Testing & SLO Discipline
 

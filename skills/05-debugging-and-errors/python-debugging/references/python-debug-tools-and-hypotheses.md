@@ -8,7 +8,8 @@ Before touching code on a tricky failure, write down 2–3 distinct hypotheses a
 |---|---|---|
 | A. Connection pool exhausted | Pending threads stuck inside `pool.connect()` | Trigger `faulthandler` dump (`kill -USR1 <pid>`) |
 | B. Event loop blocked by sync call | `PYTHONASYNCIODEBUG=1` logs slow callback > 100 ms | Run staging repro with `PYTHONASYNCIODEBUG=1` |
-| C. Recent commit regressed query | Passes on previous tag, fails on `HEAD` | `git bisect run pytest tests/test_repro.py` |
+| C. Pre-fork DB pool shared across Gunicorn workers | Intermittent `SSL error` / `server closed connection` right after boot | Check Gunicorn `preload_app` and dispose/init pools in `post_fork` |
+| D. Recent commit regressed query | Passes on previous tag, fails on `HEAD` | `git bisect run pytest tests/test_repro.py` |
 
 ## 2. Essential Python Built-in Debuggers
 

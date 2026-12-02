@@ -1,4 +1,10 @@
-# Hypothesis Profiles, Mutation Testing, Multi-Version Matrices & Flaky Triage
+# Optional Specialized Verification: Hypothesis, Mutation Testing, Multi-Version Matrices & Flaky Triage
+
+> **Proportionality note:** Hypothesis, `mutmut`, and `3.11–3.15` matrices are
+> **optional specialized layers** — do not require them by default on ordinary
+> single-runtime web apps. Apply Hypothesis and scoped `mutmut` selectively to
+> high-risk parsers, validators, authz rules, and billing math; reserve
+> multi-version Python matrices for publishable libraries.
 
 ## Hypothesis Profiles (`tests/conftest.py`)
 

@@ -15,13 +15,37 @@ Package Python applications and libraries with `uv`, current PEP 621/639/735
 metadata, committed lockfiles, and verified distribution artifacts. Read
 [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) first.
 
-**Boundaries:** Automated PyPI releases and Trusted Publishing live in
-[python-release-pipeline](../python-release-pipeline/SKILL.md); compiled
+**Boundaries:** Production Docker/Gunicorn/Uvicorn/Nginx deployment belongs in
+[python-web-deployment](../python-web-deployment/SKILL.md); automated PyPI
+releases and Trusted Publishing live in
+[python-release-pipeline](../../../extensions/python-release-pipeline/SKILL.md); compiled
 C/C++/CUDA build migrations in `../../../native-extensions/`; dependency
 vulnerability auditing in
 [python-supply-chain-security](../../08-security/python-supply-chain-security/SKILL.md).
 
-## 1. Choosing the Right PEP 517 Build Backend
+## 0. Web Application vs. Publishable Library Mode
+
+| Project Type | `[build-system]` | `[tool.uv]` / Layout | Artifact Audit |
+| --- | --- | --- | --- |
+| **Deployed Web App** (Django, FastAPI, Starlette) | Omit `[build-system]` unless installing as a wheel | Set `[tool.uv] package = false` with `app/` (FastAPI) or `<project>/manage.py` (Django) layout | Skip `check_wheel.py`; audit Docker image & `uv.lock` |
+| **Publishable Library / CLI** | `uv_build` or `hatchling` (or compiled backend) | `src/<pkg>/` layout + PEP 561 `py.typed` | Build wheel/sdist (`uv build`) and run `scripts/check_wheel.py` |
+
+```toml
+# Minimal pyproject.toml for a deployed web app (no wheel build required)
+[project]
+name = "orders-web"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = ["fastapi>=0.115", "uvicorn[standard]>=0.34", "sqlalchemy>=2.0"]
+
+[dependency-groups]
+dev = ["pytest>=8.4", "ruff>=0.14", "mypy>=1.18"]
+
+[tool.uv]
+package = false
+```
+
+## 1. Choosing the Right PEP 517 Build Backend (Libraries & Packaged Apps)
 
 | Package Shape | Recommended Backend | Notes |
 |---|---|---|
@@ -72,7 +96,7 @@ dev = ["pytest>=8.4", "ruff>=0.14", "mypy>=1.18"]
   in CI/scripts rather than unpinned `uvx pip-audit`.
 - **Never install untrusted packages to inspect them:** Use
   `https://inspector.pypi.io` or inspect archives read-only.
-- **Verify built wheels & sdists before release:** Run `uv build`, then audit
+- **Verify built wheels & sdists before release (publishable libraries only — skip for deployed web apps using `package = false`):** Run `uv build`, then audit
   with the bundled read-only checker (confirms `*.dist-info`, `py.typed` parity,
   no leaked `tests/`/`docs/`, and valid sdist):
   ```bash

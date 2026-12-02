@@ -24,8 +24,10 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) for shared operating rul
 
 - **PR lint/type/test CI quality gates, rulesets, or merge queues** — see
   [`python-ci-github-actions`](../../07-tooling-and-packaging/python-ci-github-actions/SKILL.md).
+- **Web Dockerfiles, Gunicorn/Uvicorn/Nginx & container CD** — see
+  [`python-web-deployment`](../../07-tooling-and-packaging/python-web-deployment/SKILL.md).
 - **Tag-triggered PyPI publishing & OIDC Trusted Publishers** — see
-  [`python-release-pipeline`](../../07-tooling-and-packaging/python-release-pipeline/SKILL.md).
+  [`python-release-pipeline`](../../../extensions/python-release-pipeline/SKILL.md).
 - **Local pre-commit hook wiring** — see
   [`python-lint-and-precommit`](../../07-tooling-and-packaging/python-lint-and-precommit/SKILL.md).
 - **Runtime secret storage (`SecretStr`, Vault/AWS OIDC)** — see
@@ -85,7 +87,20 @@ updates:
     groups:
       codeql:
         patterns: ["github/codeql-action/*"]
+  # Include when shipping containerized web services:
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
 ```
+
+- **Containerized web apps:** Pin Dockerfile `FROM` base images by immutable
+  `@sha256:...` digest, scan built images in CI with **Trivy** or **Grype**
+  (failing on `HIGH`/`CRITICAL` with fixed versions), and attach OCI build
+  provenance via `actions/attest` (see
+  [references/scanning-sbom-and-provenance.md](references/scanning-sbom-and-provenance.md)).
 
 - **Never blanket auto-merge bot PRs** — require CI plus human review.
 - Keep major version bumps ungrouped for individual review.

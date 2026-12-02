@@ -20,17 +20,22 @@ testpaths = ["tests"]
 addopts = ["-ra", "--strict-markers", "--strict-config"]
 xfail_strict = true
 filterwarnings = ["error"]
+# FastAPI async suites (pytest-asyncio):
+# asyncio_mode = "auto"
+# Django suites (pytest-django):
+# DJANGO_SETTINGS_MODULE = "config.settings.test"
 markers = [
-    "integration: tests requiring external services or databases",
+    "integration: tests requiring external services or PostgreSQL",
     "slow: tests taking > 1s",
 ]
 
 [tool.coverage.run]
 branch = true
-source = ["src"]
+source = ["app"]  # or ["src"] for publishable libraries
+omit = ["**/migrations/*"]
 parallel = true
 relative_files = true
-# If tests spawn subprocesses via coverage 7.x+, add:
+# If tests spawn subprocesses via coverage >= 7.10, add:
 # patch = ["subprocess"]
 
 [tool.coverage.report]

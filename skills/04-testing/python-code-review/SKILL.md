@@ -49,14 +49,20 @@ Scan every Python PR for high-frequency Python failure modes:
   calls lacking explicit `timeout=`.
 - **Naive timestamps:** `datetime.utcnow()` or `datetime.now()` without `UTC`.
 - **Type & validation bypasses:** Bare `# type: ignore`, unchecked `cast()`,
-  or passing untrusted dicts directly into ORM/dataclass constructors (`Model(**raw_dict)`)
-  without validating through a Pydantic v2 schema (`ConfigDict(extra="forbid")`).
-- **Query amplification:** ORM lazy loads inside loops (N+1) or unbounded
-  `SELECT` without `LIMIT`.
+  passing untrusted dicts directly into ORM/dataclass constructors (`Model(**raw_dict)`)
+  without validating through a strict schema (Pydantic v2 `ConfigDict(extra="forbid")`
+  or explicit DRF serializer `fields`), or using DRF `fields = "__all__"`.
+- **Database, migration & web-lifecycle traps:**
+  - ORM lazy loads inside loops (N+1) or unbounded `SELECT` without `LIMIT`.
+  - Blocking PostgreSQL migrations (non-`CONCURRENTLY` indexes or missing
+    `lock_timeout`) and firing emails/webhooks/tasks inside `transaction.atomic()`
+    instead of `transaction.on_commit()`.
+  - Passing a request-scoped FastAPI DB `Session`/`AsyncSession` into
+    `BackgroundTasks` (closed-session leak/crash).
 - **Test gaps:** Production behavior changed without corresponding unit/contract
   tests or negative error/authz cases.
 
-## 3. Security Escalation Rule (Policy B)
+## 3. Security Escalation Rule
 
 Any security issue discovered during general code review escalates to
 [python-security-testing-and-review](../../08-security/python-security-testing-and-review/SKILL.md)

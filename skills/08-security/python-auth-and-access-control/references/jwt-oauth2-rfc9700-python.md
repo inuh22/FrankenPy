@@ -4,7 +4,7 @@
 
 - **Password rules (NIST SP 800-63B-4, July 2025):** Minimum **15 characters** for password-only accounts (**8 characters** with MFA), support at least 64 characters including spaces and Unicode, **no composition rules**, **no periodic forced rotation** without compromise evidence, and check against breached password corpora.
 - **General AppSec (non-FIPS):** Use **Argon2id** (`argon2-cffi`, OWASP baseline `time_cost=2, memory_cost=19456, parallelism=1` or stronger per server budget).
-- **FIPS 140-3 Regulated Environments:** Argon2id is **not** FIPS-approved. Use **PBKDF2-HMAC-SHA256/SHA512** (`hashlib.pbkdf2_hmac` backed by the CMVP-validated OpenSSL FIPS provider, `>= 600_000` iterations for SHA-256, 16+ byte random salt from `secrets.token_bytes(16)`). See [python-crypto-and-fips-audit](../../python-crypto-and-fips-audit/SKILL.md).
+- **FIPS 140-3 Regulated Environments:** Argon2id is **not** FIPS-approved. Use **PBKDF2-HMAC-SHA256/SHA512** (`hashlib.pbkdf2_hmac` backed by the CMVP-validated OpenSSL FIPS provider, `>= 600_000` iterations for SHA-256, 16+ byte random salt from `secrets.token_bytes(16)`). See [python-fips-140-3-audit](../../../../extensions/python-fips-140-3-audit/SKILL.md).
 
 ## PyJWT Verification Checklist
 
@@ -41,5 +41,5 @@ Common JWT pitfalls to reject:
 1. **Authorization Code + PKCE (`S256`)** is mandatory for all public clients and recommended for confidential clients. Never use the deprecated Implicit (`response_type=token`) or ROPC (`grant_type=password`) grants.
 2. **Exact `redirect_uri` matching** (no wildcards or open-redirect bounce endpoints).
 3. **Browser-based apps:** Prefer the **Backend-for-Frontend (BFF)** pattern storing tokens server-side behind `HttpOnly; Secure; SameSite=Lax` (or `Strict`) cookies — never store bearer/refresh tokens in `localStorage` or `sessionStorage`.
-4. **Refresh token rotation with reuse detection:** Store a SHA-256 hash of every issued refresh token tied to a `token_family_id`. Each refresh atomically revokes the previous token and issues a new one. If an already-used token is presented again, immediately revoke the entire `token_family_id` and force re-authentication.
+4. **Refresh token rotation with reuse detection:** Store only a keyed HMAC-SHA256 digest (`hmac.new(pepper, token.encode(), "sha256").hexdigest()`) of every issued refresh token (unkeyed SHA-256 is acceptable only when tokens carry ≥ 256 bits of CSPRNG entropy) tied to a `token_family_id`. Each refresh atomically revokes the previous token and issues a new one. If an already-used token is presented again, immediately revoke the entire `token_family_id` and force re-authentication.
 5. **Sender-constrained tokens:** Consider DPoP (RFC 9449) or mTLS-bound tokens (RFC 8705) for high-value APIs.

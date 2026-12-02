@@ -31,14 +31,19 @@ and **enable `"S"` (flake8-bandit) by default**:
 [tool.ruff]
 target-version = "py311"
 line-length = 100
+extend-exclude = ["**/migrations/**"]  # skip auto-generated Django/Alembic migrations
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "S", "T10", "RUF"]
+# Add "DJ" (Django) or "FAST" (FastAPI), plus "ASYNC" and "DTZ" for web apps:
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM", "S", "T10", "ASYNC", "DTZ", "RUF"]
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**/*.py" = ["S101"]  # allow pytest assert in tests only
+"**/tests/**/*.py" = ["S101", "S105", "S106"]  # allow pytest assert & synthetic fixtures in tests only
+"**/test_*.py" = ["S101", "S105", "S106"]
 ```
+
+*(Note: For FastAPI routes, prefer `Annotated[T, Depends(...)]` and `Annotated[int, Query(...)]` over default `= Depends(...)` so Ruff `B008` stays enabled cleanly without global ignores.)*
 
 Delete legacy `.flake8`, `.isort.cfg`, `[tool.black]`, and `[tool.isort]`
 remnants so tools cannot drift, and audit with:

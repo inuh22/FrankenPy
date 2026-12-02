@@ -12,7 +12,7 @@ Enforce via GitHub Repository Rulesets (prefer rulesets over legacy branch prote
 ## GitHub Actions Cache & Fork Trust Boundaries
 
 - **Never** use `pull_request_target` to check out and run fork code — fork PRs can exfiltrate secrets and poison the default-branch cache.
-- Remember PR branches can read default-branch caches, while default-branch and release-tag builds must never consume untrusted PR caches. For tagged release builds, always disable caching (`enable-cache: false`, see [python-release-pipeline](../../../07-tooling-and-packaging/python-release-pipeline/SKILL.md)).
+- Remember PR branches can read default-branch caches, while default-branch and release-tag builds must never consume untrusted PR caches. For tagged release builds, always disable caching (`enable-cache: false`, see [python-release-pipeline](../../../../extensions/python-release-pipeline/SKILL.md)).
 
 ## Automated Workflow Auditing (`zizmor` & `actionlint`)
 

@@ -34,6 +34,7 @@ Use `contextlib.AsyncExitStack` when acquiring a dynamic number of async clients
 
 ```python
 from contextlib import AsyncExitStack
+from types import TracebackType
 from typing import Self
 
 
@@ -45,13 +46,18 @@ class AdapterLifecycle:
         await self._stack.__aenter__()
         return self
 
-    async def __aexit__(self, exc_type, exc, tb) -> bool | None:
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> bool | None:
         return await self._stack.__aexit__(exc_type, exc, tb)
 ```
 
 ## Backpressured Producer-Consumer Queues
 
-Always pass an explicit `maxsize > 0` to `asyncio.Queue(maxsize=N)` so slow consumers exert backpressure instead of buffering unbounded items in memory. Coordinate clean worker shutdown with explicit sentinels or task cancellation plus `await queue.join()`.
+Always pass an explicit `maxsize > 0` to `asyncio.Queue(maxsize=N)` so slow consumers exert backpressure instead of buffering unbounded items in memory. Coordinate clean worker shutdown with explicit sentinels (Python 3.11–3.12), task cancellation plus `await queue.join()`, or `queue.shutdown()` / `asyncio.QueueShutDown` on **Python 3.13+**.
 
 ---
 _Sources: Official Python `contextlib` & `asyncio` documentation (`aclosing`, `AsyncExitStack`, `Queue`) and `software-engineering-skills/python-resource-management` & `python-async-patterns` (MIT)._

@@ -34,7 +34,7 @@ USER appuser
 ENTRYPOINT ["python", "-m", "my_package"]
 ```
 
-- Always use `--locked`, `--no-dev`, and `--no-editable` (so the package is installed directly into `/app/.venv/lib/.../site-packages` with no `.pth` pointers back to `/app/src`).
+- Always use `--locked`, `--no-dev`, and `--no-editable` (for packaged projects with `[build-system]`, so the package is installed directly into `/app/.venv/lib/.../site-packages` with no `.pth` pointers back to `/app/src`), or `--locked --no-dev --no-install-project` for deployed web apps using `[tool.uv] package = false` (see [python-web-deployment](../../python-web-deployment/SKILL.md) for full Nginx, Gunicorn/Uvicorn, `HEALTHCHECK`, and `.dockerignore` recipes).
 - Copy `README.md` and `LICENSE` (or any files declared in `[project] readme` / `license-files`) before the final `uv sync` so PEP 621/639 metadata builds succeed.
 - Run as a non-root user (`USER appuser`), never bake `.env` or secrets into image layers (mount via `/run/secrets`).
 

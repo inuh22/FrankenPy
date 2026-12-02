@@ -30,6 +30,7 @@ Requires Python 3.11+ for full TOML-aware checks (stdlib tomllib).
 from __future__ import annotations
 
 import argparse
+import math
 import re
 import sys
 import tomllib
@@ -219,6 +220,60 @@ def main() -> int:
             "[coverage:*] in tox.ini alongside [tool.coverage.*] in pyproject.toml — split coverage configs drift; keep one source",
         )
 
+    # --- extract pytest addopts unconditionally (even when [tool.coverage] is absent) ---
+    if isinstance(standalone_pytest_data.get("pytest"), dict):
+        pytest_opts = standalone_pytest_data["pytest"]
+    elif isinstance(pp_pytest_tbl, dict):
+        pytest_opts = (
+            pp_pytest_tbl.get("ini_options", {})
+            if pp_has_ini_options
+            else pp_pytest_tbl
+        )
+    else:
+        pytest_opts = {}
+    addopts = (
+        addopts_as_string(pytest_opts.get("addopts", ""))
+        if isinstance(pytest_opts, dict)
+        else ""
+    )
+    addopts_source = str(toml_configs[0]) if toml_configs and standalone_pytest_data else str(pyproject)
+    has_cov_addopts = "--cov" in addopts.split() or "--cov=" in addopts
+    if has_cov_addopts:
+        info(
+            addopts_source,
+            "--cov baked into pytest addopts — every run (incl. single-test debugging) pays coverage overhead; --no-cov disables per run",
+        )
+
+    # Check --cov-fail-under value in addopts if present.
+    cov_fail_under_match = re.search(r"--cov-fail-under(?:=|\s+)(\S+)", addopts)
+    addopts_valid_gate = False
+    if cov_fail_under_match:
+        raw_gate = cov_fail_under_match.group(1)
+        try:
+            gate_val = float(raw_gate)
+        except ValueError:
+            warn(addopts_source, f"--cov-fail-under={raw_gate!r} is not a valid number")
+        else:
+            if not math.isfinite(gate_val) or gate_val <= 0:
+                warn(
+                    addopts_source,
+                    f"--cov-fail-under={raw_gate} disables coverage enforcement — set a positive threshold (e.g., 80-90)",
+                )
+            else:
+                addopts_valid_gate = True
+
+    any_coverage_config = pp_has_coverage or coveragerc.is_file() or setup_cfg_has_cov or tox_ini_has_cov
+    if not any_coverage_config:
+        info(
+            str(root),
+            "no coverage configuration found ([tool.coverage.*], .coveragerc, setup.cfg, or tox.ini) — add [tool.coverage.run] with branch = true and [tool.coverage.report] fail_under",
+        )
+        if has_cov_addopts and not addopts_valid_gate and not cov_fail_under_match:
+            warn(
+                addopts_source,
+                "--cov configured in pytest addopts without a positive coverage gate — add [tool.coverage.report] fail_under or --cov-fail-under",
+            )
+
     # --- key-level coverage checks ---
     if pp_has_coverage and isinstance(tool.get("coverage"), dict):
         cov = tool["coverage"]
@@ -236,31 +291,25 @@ def main() -> int:
                 "[tool.coverage.run] parallel = true without relative_files = true — combining data across paths/runners will mismatch files",
             )
 
-        if isinstance(standalone_pytest_data.get("pytest"), dict):
-            pytest_opts = standalone_pytest_data["pytest"]
-        elif isinstance(pp_pytest_tbl, dict):
-            pytest_opts = (
-                pp_pytest_tbl.get("ini_options", {})
-                if pp_has_ini_options
-                else pp_pytest_tbl
-            )
-        else:
-            pytest_opts = {}
-        addopts = (
-            addopts_as_string(pytest_opts.get("addopts", ""))
-            if isinstance(pytest_opts, dict)
-            else ""
-        )
-        has_gate = "fail_under" in report or "--cov-fail-under" in addopts
-        if not has_gate:
+        report_valid_gate = False
+        if "fail_under" in report:
+            fu = report["fail_under"]
+            if isinstance(fu, bool) or not isinstance(fu, (int, float)) or not math.isfinite(fu):
+                warn(
+                    str(pyproject),
+                    f"[tool.coverage.report] fail_under = {fu!r} is not numeric — set a positive threshold (e.g., 80-90)",
+                )
+            elif fu <= 0:
+                warn(
+                    str(pyproject),
+                    f"[tool.coverage.report] fail_under = {fu} disables coverage enforcement — set a positive threshold (e.g., 80-90)",
+                )
+            else:
+                report_valid_gate = True
+        if not report_valid_gate and not addopts_valid_gate and "fail_under" not in report and not cov_fail_under_match:
             warn(
                 str(pyproject),
                 "no coverage gate found — set fail_under under [tool.coverage.report] (80-90), then prove it trips with a non-zero exit",
-            )
-        if "--cov" in addopts.split() or "--cov=" in addopts:
-            info(
-                str(pyproject),
-                "--cov baked into pytest addopts — every run (incl. single-test debugging) pays coverage overhead; --no-cov disables per run",
             )
 
     for line in errors + warnings + infos:

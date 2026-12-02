@@ -13,7 +13,11 @@ CREATE POLICY tenant_isolation ON invoices
   WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 ```
 
-> **Pool-recycle safety:** After a `SET LOCAL` transaction ends or rolls back on a pooled PostgreSQL connection, `current_setting('app.current_tenant_id', true)` returns `''` (not `NULL`). Wrapping with `NULLIF(..., '')` prevents `22P02` (`invalid input syntax for type uuid: ""`) and cleanly evaluates to fail-closed (`0` rows).
+> **Pool-recycle, `AsyncSession`, PgBouncer & Pre-Auth Caveats:**
+> - After a `SET LOCAL` transaction ends or rolls back on a pooled PostgreSQL connection, `current_setting('app.current_tenant_id', true)` returns `''` (not `NULL`). Wrapping with `NULLIF(..., '')` prevents `22P02` (`invalid input syntax for type uuid: ""`) and cleanly evaluates to fail-closed (`0` rows).
+> - With **SQLAlchemy `AsyncSession`** or **PgBouncer transaction pooling**, always issue `await session.execute(text("SELECT set_config('app.current_tenant_id', :tid, true)"), {"tid": str(tenant_id)})` inside `async with session.begin():` (never session-level `SET`, which breaks transaction pooling).
+> - **Pre-auth tables (`users`, `password_resets`, `sessions`):** Do not lock yourself out of login lookups before `tenant_id` is known — keep authentication lookup tables scoped separately (e.g., unique email lookup via a restricted `SECURITY DEFINER` function or non-tenant auth table) while enforcing RLS on all tenant-owned domain tables.
+> - **When to skip RLS:** Single-tenant or B2C user-owned apps only need strict `WHERE owner_id = :user_id` filters + negative BOLA tests; reserve PostgreSQL RLS for shared-schema B2B multi-tenant SaaS where a single missed filter would expose an entire customer organization.
 
 ```python
 from contextlib import contextmanager
@@ -51,4 +55,20 @@ def tenant_transaction(SessionLocal: sessionmaker[Session], tenant_id: UUID):
 - Require Redis 6+ **ACLs** with per-service users (`ACL SETUSER app_cache on >strongpass ~cache:* +@read +@write -@dangerous`) rather than the shared default user.
 - Enforce **TLS** (`rediss://` with certificate verification) and bind to private interfaces only.
 - Disable or rename dangerous admin commands (`FLUSHALL`, `CONFIG`, `EVAL` if unused, `DEBUG`).
-- Never store raw pickled Python objects in Redis (use JSON/msgpack to prevent cache-poisoning RCE).
+- Never store raw pickled Python objects in Redis (use JSON/msgpack to prevent cache-poisoning RCE). **Django `django-redis` warning:** `django-redis` defaults to `PickleSerializer`! Always override `"SERIALIZER": "django_redis.serializers.json.JSONSerializer"` in `CACHES["default"]["OPTIONS"]`.
+
+```python
+import os
+import redis.asyncio as redis_async
+
+
+def build_secure_redis_client() -> redis_async.Redis:
+    """TLS + ACL Redis client with explicit timeouts (never use default Pickle serialization)."""
+    return redis_async.from_url(
+        os.environ["REDIS_URL"],  # rediss://app_cache:<pass>@redis.internal:6379/0
+        ssl_cert_reqs="required",
+        socket_connect_timeout=2.0,
+        socket_timeout=2.0,
+        decode_responses=True,
+    )
+```

@@ -14,18 +14,32 @@ description: >-
 Build leak-free, bounded, cancellation-safe `asyncio` applications on **Python
 3.11+**. Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) first.
 
-**Boundaries:** Distributed task queues and workers live in
+**Boundaries:** FastAPI/Starlette lifespan and middleware live in
+[fastapi-expert](../../02-architecture/fastapi-expert/SKILL.md); Django
+ORM/views in [django-expert](../../02-architecture/django-expert/SKILL.md);
+distributed task queues and workers in
 [python-background-jobs](../python-background-jobs/SKILL.md); free-threaded
 no-GIL CPython in
-[python-free-threaded-concurrency](../python-free-threaded-concurrency/SKILL.md);
+[python-free-threaded-concurrency](../../../native-extensions/python-free-threaded-concurrency/SKILL.md);
 async pytest synchronization in
 [python-pytest-and-tdd](../../04-testing/python-pytest-and-tdd/SKILL.md).
 
-## 1. Event-Loop Hygiene: Sync vs Async & Blocking Boundaries
+## 1. Event-Loop Hygiene: Sync vs Async & Web Server (ASGI / FastAPI / Django) Rules
 
 - Use `asyncio` for high-concurrency network or socket I/O (HTTP services,
   webhooks, async DB drivers, websockets). Keep sequential scripts and
   CPU-heavy utilities synchronous.
+- **Web server (ASGI / FastAPI / Django) async rules:**
+  - **FastAPI `def` vs. `async def`:** Plain `def` endpoints run on AnyIO's
+    worker thread pool (safe for sync DB/SDKs); `async def` endpoints run
+    directly on the event loop and MUST only await non-blocking I/O.
+  - **Reuse shared `httpx.AsyncClient` in app lifespan:** Never instantiate a
+    new `httpx.AsyncClient()` per HTTP request (exhausts sockets and forfeits
+    TLS/HTTP2 connection pooling); bind one client to `app.state` in `lifespan`.
+  - **Django async views (`5.2+`):** Use native async ORM methods (`aget()`,
+    `afilter()`, `acount()`, `acreate()`, `async for obj in qs:`) or wrap sync
+    ORM calls with `asgiref.sync.sync_to_async`; never invoke sync QuerySet
+    evaluation directly inside `async def` (raises `SynchronousOnlyOperation`).
 - **Keep the event loop non-blocking:**
   - Replace blocking network/DB libraries (`requests`, synchronous drivers)
     with native async clients (`httpx.AsyncClient`, `asyncpg`, `psycopg` async).
@@ -36,7 +50,7 @@ async pytest synchronization in
     `await asyncio.get_running_loop().run_in_executor(pool, fn, arg)` —
     `asyncio.to_thread()` runs on threads that still contend on the GIL (unless
     running on free-threaded `3.14t`; see
-    [python-free-threaded-concurrency](../python-free-threaded-concurrency/SKILL.md)).
+    [python-free-threaded-concurrency](../../../native-extensions/python-free-threaded-concurrency/SKILL.md)).
 
 ## 2. Structured Concurrency & Bounded Resource Control
 
@@ -74,6 +88,8 @@ async def check_endpoints(
                 resp = await client.get(url)
                 statuses[url] = resp.status_code
 
+    # Batch/CLI helper: owns a short-lived client for one run.
+    # In ASGI web services, inject a lifespan-scoped httpx.AsyncClient instead!
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(timeout_s, connect=2.0),
         follow_redirects=False,

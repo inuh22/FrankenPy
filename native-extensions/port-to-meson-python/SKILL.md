@@ -301,7 +301,7 @@ config-settings = { setup-args = "-Dpython.allow_limited_api=true" }
 Add `abi3audit` (abi3) or `auditwheel`/`delocate` (manylinux/macOS) as the gate.
 For the publish/release half — building wheels from the sdist, Trusted Publishing
 to PyPI, hardened permissions — see
-[`python-release-pipeline`](../../skills/07-tooling-and-packaging/python-release-pipeline/SKILL.md).
+[`python-release-pipeline`](../../extensions/python-release-pipeline/SKILL.md).
 
 ## 11. Verify and delete the old build
 

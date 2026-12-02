@@ -11,10 +11,15 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   workflow-audit:
     name: Workflow Hardening Audit
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -33,6 +38,7 @@ jobs:
   test:
     name: Test Matrix (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     strategy:
@@ -53,6 +59,7 @@ jobs:
     name: All Required Checks Passed
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [workflow-audit, test]
     steps:
       - name: Verify required checks succeeded

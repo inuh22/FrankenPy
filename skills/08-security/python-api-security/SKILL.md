@@ -22,8 +22,15 @@ Read [`../../../GUARDRAILS.md`](../../../GUARDRAILS.md) for shared operating rul
 
 - **REST URI conventions, OpenAPI 3.1 contracts, pagination ergonomics, or breaking changes** — see
   [`python-api-design`](../../02-architecture/python-api-design/SKILL.md).
-- **Login, passwords, PyJWT, OAuth2/PKCE, sessions, or RBAC/ABAC policy design** — see
+- **Framework-specific patterns (FastAPI lifespan/middleware or Django/DRF ViewSets/settings)** — see
+  [`fastapi-expert`](../../02-architecture/fastapi-expert/SKILL.md) or
+  [`django-expert`](../../02-architecture/django-expert/SKILL.md).
+- **Login, passwords, PyJWT, OAuth2/PKCE, sessions, CSRF, or RBAC/ABAC policy design** — see
   [`python-auth-and-access-control`](../python-auth-and-access-control/SKILL.md).
+- **File uploads, path traversal, archive extraction, subprocess, SSTI/XSS, or XML/YAML safety** — see
+  [`python-secure-coding`](../python-secure-coding/SKILL.md).
+- **Webhook HMAC signatures, field encryption, or signed expiring tokens** — see
+  [`python-web-cryptography`](../python-web-cryptography/SKILL.md).
 - **SQL injection or PostgreSQL RLS** — see
   [`python-database-security`](../python-database-security/SKILL.md).
 - **Error-response privacy & security audit logging** — see
@@ -64,114 +71,22 @@ Raw `url.startswith(ALLOWED_PREFIXES)` plus `requests.get(url)` is **bypassable*
 - Missing trailing slashes allow `https://api.example.com.evil.test` or
   `https://api.example.com@169.254.169.254`.
 
-```python
-import ipaddress
-import json
-import socket
-from typing import Any
-from urllib.parse import urlparse
+Mandatory outbound-fetch invariants:
+1. Enforce `https` scheme only, reject userinfo (`user:pass@host`), restrict
+   port allowlist (`{443}`), and match exact normalized hostname against an
+   allowlist.
+2. Resolve DNS (`socket.getaddrinfo` for sync; `loop.getaddrinfo` for `asyncio`)
+   and reject **every** non-global/private/loopback/link-local/NAT64/6to4/Teredo/IPv4-mapped IP.
+3. Disable redirects (`follow_redirects=False`) and ambient proxy env vars
+   (`trust_env=False`), enforce explicit connect/read timeouts, require
+   `Accept-Encoding: identity` (preventing compressed response bombs), and
+   stream raw bytes under a strict positive `max_bytes` cap.
 
-import httpx
-
-ALLOWED_PORTS = frozenset({443})
-MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB
-CHUNK_SIZE = 64 * 1024
-_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
-_NAT64_LOCAL = ipaddress.IPv6Network("64:ff9b:1::/48")
-_IPV4_TRANSLATED = ipaddress.IPv6Network("::ffff:0:0:0/96")
-_IPV4_COMPAT = ipaddress.IPv6Network("::/96")
-
-
-def _is_public_unicast_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return (
-        ip.is_global
-        and not ip.is_multicast
-        and not ip.is_private
-        and not ip.is_loopback
-        and not ip.is_link_local
-        and not ip.is_reserved
-        and not ip.is_unspecified
-    )
-
-
-def _assert_global_ip(raw_ip: str) -> str:
-    ip = ipaddress.ip_address(raw_ip)
-    if isinstance(ip, ipaddress.IPv6Address):
-        if ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        elif ip.sixtofour is not None and not _is_public_unicast_ip(ip.sixtofour):
-            raise ValueError(f"Blocked non-public 6to4 IP address: {ip}")
-        elif ip.teredo is not None and not all(_is_public_unicast_ip(addr) for addr in ip.teredo):
-            raise ValueError(f"Blocked non-public Teredo IP address: {ip}")
-        elif (
-            ip in _NAT64_WELL_KNOWN
-            or ip in _NAT64_LOCAL
-            or ip in _IPV4_TRANSLATED
-            or ip in _IPV4_COMPAT
-        ):
-            raise ValueError(f"Blocked NAT64 or translated IPv6 address: {ip}")
-    if not _is_public_unicast_ip(ip):
-        raise ValueError(f"Blocked non-global public IP address: {ip}")
-    return str(ip)
-
-def validate_outbound_url(url: str, allowed_hosts: frozenset[str] | None = None) -> tuple[str, list[str]]:
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise ValueError("Only https URLs with a valid hostname are permitted")
-    if parsed.username or parsed.password:
-        raise ValueError("Userinfo in URL is not permitted")
-    port = 443 if parsed.port is None else parsed.port
-    if port not in ALLOWED_PORTS:
-        raise ValueError(f"Port {port} is not allowed")
-    host = parsed.hostname.lower().rstrip(".")
-    if allowed_hosts is not None and host not in allowed_hosts:
-        raise ValueError(f"Host {host!r} not in allowlist")
-    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    resolved_ips = sorted({_assert_global_ip(info[4][0]) for info in infos})
-    if not resolved_ips:
-        raise ValueError("DNS resolution returned no addresses")
-    return host, resolved_ips
-
-def safe_fetch_json(
-    url: str,
-    allowed_hosts: frozenset[str],
-    *,
-    max_bytes: int = MAX_RESPONSE_BYTES,
-) -> Any:
-    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes <= 0:
-        raise ValueError("max_bytes must be a positive integer")
-    validate_outbound_url(url, allowed_hosts=allowed_hosts)
-    buf = bytearray()
-    with httpx.Client(
-        follow_redirects=False,
-        trust_env=False,
-        timeout=httpx.Timeout(5.0, connect=2.0),
-    ) as client:
-        with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as resp:
-            if not (200 <= resp.status_code < 300):
-                resp.raise_for_status()
-                raise ValueError(f"Unexpected HTTP status: {resp.status_code}")
-            content_encoding = (resp.headers.get("Content-Encoding") or "").strip().lower()
-            if content_encoding and content_encoding != "identity":
-                raise ValueError(f"Unsupported Content-Encoding: {content_encoding!r}")
-            raw_content_length = resp.headers.get("Content-Length")
-            if raw_content_length is not None:
-                try:
-                    declared_size = int(raw_content_length.strip())
-                except ValueError as exc:
-                    raise ValueError("Invalid Content-Length header") from exc
-                if declared_size < 0 or declared_size > max_bytes:
-                    raise ValueError(f"Upstream response exceeds {max_bytes} byte limit")
-            try:
-                for chunk in resp.iter_raw(chunk_size=CHUNK_SIZE):
-                    if len(buf) + len(chunk) > max_bytes:
-                        raise ValueError(f"Upstream response exceeds {max_bytes} byte limit")
-                    buf.extend(chunk)
-            except Exception:
-                buf.clear()
-                raise
-    return json.loads(buf)
-```
+> **Canonical Implementation (`safe_fetch_json` & `async_safe_fetch_json`):**
+> Use the tested, single-source sync and `asyncio` implementations in
+> [`references/ssrf-redirects-and-headers.md`](references/ssrf-redirects-and-headers.md)
+> (covering `validate_outbound_url`, `safe_fetch_json`, `async_validate_outbound_url`,
+> and `async_safe_fetch_json`).
 
 > **Defense in Depth:** Application-level DNS checks mitigate common SSRF but
 > remain subject to DNS-rebinding TOCTOU unless paired with network egress
@@ -181,20 +96,11 @@ def safe_fetch_json(
 
 Checking only `not parsed.netloc and not parsed.scheme` is **bypassed** by
 `/\evil.com` and `///evil.com` (browsers normalize both to `https://evil.com`).
-
-```python
-from urllib.parse import urlsplit
-
-
-def is_safe_relative_redirect(target: str) -> bool:
-    """Allow strictly local relative paths starting with a single '/'."""
-    if not target or "\\" in target or any(ord(c) < 32 or ord(c) == 127 for c in target):
-        return False
-    if not target.startswith("/") or target.startswith("//"):
-        return False
-    parsed = urlsplit(target)
-    return parsed.scheme == "" and parsed.netloc == ""
-```
+Use the single canonical `is_safe_relative_redirect()` and
+`sanitize_redirect_path()` implementations in
+[references/ssrf-redirects-and-headers.md](references/ssrf-redirects-and-headers.md)
+(rejecting backslashes, ASCII control chars/DEL, scheme/netloc, and `//`
+protocol-relative paths).
 
 In Django, prefer the built-in `django.utils.http.url_has_allowed_host_and_scheme()`.
 
@@ -206,8 +112,10 @@ In Django, prefer the built-in `django.utils.http.url_has_allowed_host_and_schem
 - **Security Headers:** Set `Strict-Transport-Security`,
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: strict-origin-when-cross-origin`, and a strict
-  `Content-Security-Policy` (e.g., `flask-talisman` for Flask, `django-csp` +
-  `SecurityMiddleware` for Django, custom ASGI middleware for FastAPI/Starlette).
+  `Content-Security-Policy` (e.g., Django 6.0+ built-in
+  `ContentSecurityPolicyMiddleware` / `SECURE_CSP`, `django-csp` on Django 5.2
+  LTS, `flask-talisman` for Flask, or pure ASGI middleware for
+  FastAPI/Starlette — see [references/ssrf-redirects-and-headers.md](references/ssrf-redirects-and-headers.md)).
 - **Framework-Accurate Rate Limiting** (backed by Redis in multi-worker prod):
   - **FastAPI / Starlette:** `slowapi` (or API gateway / reverse proxy limits).
   - **Flask:** `Flask-Limiter` (do **not** use `slowapi` on Flask).

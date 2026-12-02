@@ -145,8 +145,15 @@ def check_legacy_remnants(root: Path, pyproject: dict) -> None:
                 )
 
 
-def _expand_braces(pattern: str) -> list[str]:
-    """Expand single-level or nested brace globs like '{tests,scripts}/*.py'."""
+_MAX_BRACE_PATTERNS = 64
+_MAX_BRACE_DEPTH = 4
+_WILDCARD_ALL_PY = frozenset({"*", "*.py", "**/*.py", "./*.py", "./**/*.py"})
+
+
+def _expand_braces(pattern: str, *, _depth: int = 0) -> list[str]:
+    """Expand brace globs like '{tests,scripts}/*.py' with strict depth & count caps."""
+    if _depth >= _MAX_BRACE_DEPTH:
+        return [pattern]
     m = re.search(r"\{([^{}]+)\}", pattern)
     if not m:
         return [pattern]
@@ -154,11 +161,24 @@ def _expand_braces(pattern: str) -> list[str]:
     suffix = pattern[m.end() :]
     expanded: list[str] = []
     for option in m.group(1).split(","):
-        expanded.extend(_expand_braces(f"{prefix}{option.strip()}{suffix}"))
+        for item in _expand_braces(f"{prefix}{option.strip()}{suffix}", _depth=_depth + 1):
+            expanded.append(item)
+            if len(expanded) >= _MAX_BRACE_PATTERNS:
+                return expanded
     return expanded
 
 
+def _is_safe_repo_glob(pattern: str) -> bool:
+    if not pattern or pattern.startswith(("/", "\\")) or ":" in pattern.split("/", 1)[0]:
+        return False
+    parts = re.split(r"[/\\]", pattern)
+    return ".." not in parts
+
+
 def check_ruff_tables(root: Path, ruff: dict, where: str = "pyproject.toml") -> None:
+    if not isinstance(ruff, dict):
+        warn(where, "ruff configuration is not a TOML table")
+        return
     for key in DEPRECATED_TOP_LEVEL:
         if key in ruff:
             warn(
@@ -166,17 +186,25 @@ def check_ruff_tables(root: Path, ruff: dict, where: str = "pyproject.toml") -> 
                 f"[tool.ruff] {key!r} at top level is deprecated — move it under [tool.ruff.lint]",
             )
 
-    lint = ruff.get("lint", {})
-    select = [s for s in (lint.get("select") or ruff.get("select") or []) if isinstance(s, str)]
-    extend_select = [s for s in (lint.get("extend-select") or []) if isinstance(s, str)]
+    raw_lint = ruff.get("lint", {})
+    lint = raw_lint if isinstance(raw_lint, dict) else {}
+    raw_select = lint.get("select") if isinstance(lint.get("select"), list) else (
+        ruff.get("select") if isinstance(ruff.get("select"), list) else []
+    )
+    raw_extend_select = lint.get("extend-select") if isinstance(lint.get("extend-select"), list) else []
+    select = [s for s in raw_select if isinstance(s, str)]
+    extend_select = [s for s in raw_extend_select if isinstance(s, str)]
+    ignore_sources = (
+        lint.get("ignore"),
+        lint.get("extend-ignore"),
+        ruff.get("ignore"),
+        ruff.get("extend-ignore"),
+    )
     ignore = {
         s
-        for s in (
-            *(lint.get("ignore") or ()),
-            *(lint.get("extend-ignore") or ()),
-            *(ruff.get("ignore") or ()),
-            *(ruff.get("extend-ignore") or ()),
-        )
+        for src in ignore_sources
+        if isinstance(src, list)
+        for s in src
         if isinstance(s, str)
     }
     effective_select = select + extend_select
@@ -190,6 +218,12 @@ def check_ruff_tables(root: Path, ruff: dict, where: str = "pyproject.toml") -> 
         warn(
             where,
             'select includes "ALL" — every Ruff upgrade silently enables new rules; prefer an explicit list (or hard-pin Ruff and review each bump)',
+        )
+
+    if effective_select and (not selected("S", effective_select) or "S" in ignore):
+        warn(
+            where,
+            '[tool.ruff.lint] disables or omits "S" (flake8-bandit security rules) — keep "S" enabled to catch security footguns automatically',
         )
 
     # This skill's default posture is lint + `ruff format` together, so
@@ -221,14 +255,31 @@ def check_ruff_tables(root: Path, ruff: dict, where: str = "pyproject.toml") -> 
         pfi = lint.get(key_name) or ruff.get(key_name) or {}
         if not isinstance(pfi, dict):
             continue
-        for pattern in pfi:
-            expanded = _expand_braces(pattern)
+        for pattern, codes in pfi.items():
+            if not isinstance(pattern, str):
+                continue
+            code_list = [c for c in codes if isinstance(c, str)] if isinstance(codes, list) else []
+            if pattern.strip() in _WILDCARD_ALL_PY and "S" in code_list:
+                warn(
+                    where,
+                    f'{key_name} pattern {pattern!r} disables "S" (flake8-bandit) across all Python files',
+                )
+            expanded = [p for p in _expand_braces(pattern) if _is_safe_repo_glob(p)]
+            if not expanded:
+                warn(
+                    where,
+                    f"{key_name} pattern {pattern!r} escapes repo root or is invalid — use repo-relative globs",
+                )
+                continue
             try:
+                # Ruff anchors patterns containing "/" to the project root; only bare
+                # basename patterns (no "/") match anywhere in the directory tree.
                 matched = any(
-                    any(root.glob(p)) or any(root.glob(f"**/{p}"))
+                    next(root.glob(p), None) is not None
+                    or ("/" not in p and next(root.glob(f"**/{p}"), None) is not None)
                     for p in expanded
                 )
-            except (ValueError, NotImplementedError):
+            except (ValueError, NotImplementedError, OSError):
                 continue
             if not matched:
                 warn(
@@ -238,8 +289,10 @@ def check_ruff_tables(root: Path, ruff: dict, where: str = "pyproject.toml") -> 
 
 
 def check_target_version(pyproject: dict, ruff: dict | None = None, where: str = "pyproject.toml") -> None:
-    ruff_tbl = ruff if ruff is not None else pyproject.get("tool", {}).get("ruff", {})
-    requires = pyproject.get("project", {}).get("requires-python")
+    tool_tbl = pyproject.get("tool") if isinstance(pyproject.get("tool"), dict) else {}
+    proj_tbl = pyproject.get("project") if isinstance(pyproject.get("project"), dict) else {}
+    ruff_tbl = ruff if isinstance(ruff, dict) else (tool_tbl.get("ruff") if isinstance(tool_tbl.get("ruff"), dict) else {})
+    requires = proj_tbl.get("requires-python")
     if not ruff_tbl.get("target-version") and not requires:
         warn(
             where,
@@ -276,7 +329,8 @@ def main() -> int:
         )
         return 2
 
-    ruff_cfg = pyproject.get("tool", {}).get("ruff")
+    tool_tbl = pyproject.get("tool")
+    ruff_cfg = tool_tbl.get("ruff") if isinstance(tool_tbl, dict) else None
 
     if ruff_cfg is None and not ruff_toml:
         err(
@@ -286,9 +340,9 @@ def main() -> int:
     if ruff_cfg is not None and ruff_toml:
         warn(
             "pyproject.toml",
-            f"both [tool.ruff] and {ruff_toml[0]} exist — keep exactly one config source to avoid drift",
+            f"both [tool.ruff] and {ruff_toml[0]} exist — Ruff uses {ruff_toml[0]} and ignores [tool.ruff]; keep exactly one config source",
         )
-    if ruff_toml and ruff_cfg is None:
+    if ruff_toml:
         rt_name = ruff_toml[0]
         try:
             rt_cfg = tomllib.loads((root / rt_name).read_text(encoding="utf-8"))
@@ -298,7 +352,7 @@ def main() -> int:
             check_ruff_tables(root, rt_cfg, where=rt_name)
             check_target_version(pyproject, ruff=rt_cfg, where=rt_name)
 
-    if ruff_cfg is not None:
+    if ruff_cfg is not None and not ruff_toml:
         check_ruff_tables(root, ruff_cfg, where="pyproject.toml")
         check_target_version(pyproject, ruff=ruff_cfg, where="pyproject.toml")
     if ruff_cfg is not None or ruff_toml:

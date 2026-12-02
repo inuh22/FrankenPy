@@ -106,6 +106,38 @@ def workflow_texts(root: Path) -> dict[str, str]:
     }
 
 
+def _parse_dependabot_blocks(text: str) -> list[tuple[str, str]]:
+    """Split stripped dependabot.yml text into (ecosystem, block_text) pairs."""
+    blocks: list[tuple[str, str]] = []
+    cur_eco: str | None = None
+    cur_lines: list[str] = []
+    for ln in text.splitlines():
+        m = re.match(r"^\s*-\s+package-ecosystem\s*:\s*[\"']?([A-Za-z-]+)", ln)
+        if m:
+            if cur_eco is not None:
+                blocks.append((cur_eco, "\n".join(cur_lines)))
+            cur_eco = m.group(1)
+            cur_lines = [ln]
+            continue
+        if re.match(r"^\s*-\s+\S", ln) and cur_eco is not None:
+            # New list item under updates: where package-ecosystem may follow on a later line
+            m_next = re.match(r"^\s*-\s+directory\s*:", ln)
+            if m_next:
+                blocks.append((cur_eco, "\n".join(cur_lines)))
+                cur_eco = ""
+                cur_lines = [ln]
+                continue
+        if cur_eco is not None:
+            if cur_eco == "":
+                m_eco = re.match(r"^\s*package-ecosystem\s*:\s*[\"']?([A-Za-z-]+)", ln)
+                if m_eco:
+                    cur_eco = m_eco.group(1)
+            cur_lines.append(ln)
+    if cur_eco:
+        blocks.append((cur_eco, "\n".join(cur_lines)))
+    return blocks
+
+
 def check_dependabot(root: Path) -> None:
     cfg = None
     for name in ("dependabot.yml", "dependabot.yaml"):
@@ -114,14 +146,31 @@ def check_dependabot(root: Path) -> None:
             cfg = candidate
             break
     if cfg is None:
+        renovate_candidates = (
+            "renovate.json",
+            ".github/renovate.json",
+            ".renovaterc",
+            ".renovaterc.json",
+            "renovate.json5",
+            ".github/renovate.json5",
+        )
+        for rel in renovate_candidates:
+            if (root / rel).is_file():
+                report(
+                    "PASS",
+                    "dependency-updates",
+                    f"Renovate config ({rel}) present — audit pinDigest and minimumReleaseAge settings",
+                )
+                return
         report(
             "FAIL",
             "dependabot-config",
-            ".github/dependabot.yml not found — no dependency-update automation",
+            ".github/dependabot.yml (or renovate.json) not found — no dependency-update automation",
         )
         return
     text = strip_comments(read(cfg))
-    ecosystems = re.findall(r"package-ecosystem:\s*[\"']?([A-Za-z-]+)", text)
+    blocks = _parse_dependabot_blocks(text)
+    ecosystems = [eco for eco, _ in blocks] or re.findall(r"package-ecosystem:\s*[\"']?([A-Za-z-]+)", text)
     if any(e in ("pip", "uv") for e in ecosystems):
         report(
             "PASS",
@@ -142,22 +191,46 @@ def check_dependabot(root: Path) -> None:
             "dependabot-actions",
             "no github-actions entry — action versions won't get update PRs",
         )
-    if re.search(r"^\s*cooldown\s*:", text, re.MULTILINE):
-        report("PASS", "dependabot-cooldown", "cooldown configured")
+    if blocks:
+        missing_cooldown = [
+            eco for eco, blk in blocks if not re.search(r"^\s*cooldown\s*:", blk, re.MULTILINE)
+        ]
+        missing_groups = [
+            eco for eco, blk in blocks if not re.search(r"^\s*groups\s*:", blk, re.MULTILINE)
+        ]
+        if not missing_cooldown:
+            report("PASS", "dependabot-cooldown", "cooldown configured for all ecosystem blocks")
+        else:
+            report(
+                "WARN",
+                "dependabot-cooldown",
+                f"cooldown missing on ecosystem block(s): {', '.join(missing_cooldown)} — freshly published versions are adopted immediately",
+            )
+        if not missing_groups:
+            report("PASS", "dependabot-groups", "update grouping configured for all ecosystem blocks")
+        else:
+            report(
+                "WARN",
+                "dependabot-groups",
+                f"groups missing on ecosystem block(s): {', '.join(missing_groups)} — expect one PR per dependency",
+            )
     else:
-        report(
-            "WARN",
-            "dependabot-cooldown",
-            "no cooldown — freshly published (possibly malicious) versions are adopted immediately",
-        )
-    if re.search(r"^\s*groups\s*:", text, re.MULTILINE):
-        report("PASS", "dependabot-groups", "update grouping configured")
-    else:
-        report(
-            "WARN",
-            "dependabot-groups",
-            "no groups — expect one PR per dependency (noise breeds auto-merge)",
-        )
+        if re.search(r"^\s*cooldown\s*:", text, re.MULTILINE):
+            report("PASS", "dependabot-cooldown", "cooldown configured")
+        else:
+            report(
+                "WARN",
+                "dependabot-cooldown",
+                "no cooldown — freshly published (possibly malicious) versions are adopted immediately",
+            )
+        if re.search(r"^\s*groups\s*:", text, re.MULTILINE):
+            report("PASS", "dependabot-groups", "update grouping configured")
+        else:
+            report(
+                "WARN",
+                "dependabot-groups",
+                "no groups — expect one PR per dependency (noise breeds auto-merge)",
+            )
 
 
 def _requirement_entries(text: str) -> list[str]:
@@ -220,20 +293,56 @@ def check_lockfile(root: Path) -> None:
     )
 
 
+def _strip_yaml_block_scalars(text: str) -> str:
+    """Strip YAML comments and block-scalar bodies (`run: |`, etc.) for structural checks."""
+    block_re = re.compile(r"^(\s*(?:-\s+)?)[^#:\n\"']+:\s*[|>][+-]?\d*[+-]?\s*(?:#.*)?$")
+    out: list[str] = []
+    scalar_indent: int | None = None
+    for raw in text.splitlines():
+        if scalar_indent is not None:
+            if not raw.strip():
+                continue
+            ind = len(raw) - len(raw.lstrip(" "))
+            if ind > scalar_indent:
+                continue
+            scalar_indent = None
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        out.append(strip_comments(raw))
+        m = block_re.match(raw)
+        if m:
+            scalar_indent = len(m.group(1))
+    return "\n".join(out)
+
+
 def check_codeowners(root: Path) -> None:
     for rel in (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"):
         path = root / rel
         if path.is_file():
             text = read(path)
-            rules = [
-                ln.split()[0]
-                for ln in text.splitlines()
-                if ln.strip() and not ln.lstrip().startswith("#") and ln.split()
+            parsed_rules: list[tuple[str, bool]] = []
+            for ln in text.splitlines():
+                code = ln.split("#", 1)[0].strip()
+                if not code:
+                    continue
+                parts = code.split()
+                pattern = parts[0]
+                owners = parts[1:]
+                has_valid_owner = any(
+                    tok.startswith("@") or ("@" in tok and "." in tok.split("@", 1)[1])
+                    for tok in owners
+                )
+                parsed_rules.append((pattern, has_valid_owner))
+            github_indices = [
+                i for i, (r, has_owner) in enumerate(parsed_rules)
+                if r in _GITHUB_CRITICAL_CODEOWNERS and has_owner
             ]
-            github_indices = [i for i, r in enumerate(rules) if r in _GITHUB_CRITICAL_CODEOWNERS]
-            star_indices = [i for i, r in enumerate(rules) if r == "*"]
+            catchall_indices = [
+                i for i, (r, _) in enumerate(parsed_rules)
+                if r in ("*", "**", "/*", "/**")
+            ]
             overridden_by_star = bool(
-                github_indices and star_indices and star_indices[-1] > github_indices[-1]
+                github_indices and catchall_indices and catchall_indices[-1] > github_indices[-1]
             )
             if github_indices and not overridden_by_star:
                 report("PASS", "codeowners", f"{rel} present and covers .github/ or .github/workflows/")
@@ -248,10 +357,10 @@ def check_codeowners(root: Path) -> None:
                 report(
                     "WARN",
                     "codeowners",
-                    f"{rel} present but no rule covering /.github/ or /.github/workflows/ — whoever edits "
+                    f"{rel} present but no valid owner rule covering /.github/ or /.github/workflows/ — whoever edits "
                     "workflows or dependabot.yml bypasses every other control",
                 )
-            if star_indices and star_indices[-1] == len(rules) - 1 and len(rules) > 1 and not overridden_by_star:
+            if catchall_indices and catchall_indices[-1] == len(parsed_rules) - 1 and len(parsed_rules) > 1 and not overridden_by_star:
                 report(
                     "WARN",
                     "codeowners-order",
@@ -267,9 +376,12 @@ def check_codeowners(root: Path) -> None:
 
 
 def check_workflows(root: Path) -> None:
-    flows = {name: strip_comments(text) for name, text in workflow_texts(root).items()}
-    joined = "\n".join(flows.values())
-    if "codeql-action" in joined:
+    raw_flows = workflow_texts(root)
+    flows_all = {name: strip_comments(text) for name, text in raw_flows.items()}
+    flows_struct = {name: _strip_yaml_block_scalars(text) for name, text in raw_flows.items()}
+    joined_all = "\n".join(flows_all.values())
+    joined_struct = "\n".join(flows_struct.values())
+    if "codeql-action" in joined_struct:
         report("PASS", "codeql", "CodeQL workflow present")
     else:
         report(
@@ -278,7 +390,7 @@ def check_workflows(root: Path) -> None:
             "no CodeQL workflow — OK only if code scanning 'default setup' is "
             "enabled in repo settings (verify with --github)",
         )
-    if re.search(r"gitleaks|trufflehog", joined, re.IGNORECASE):
+    if re.search(r"gitleaks|trufflehog", joined_all, re.IGNORECASE):
         report("PASS", "secret-scan-ci", "CI secret-scan backstop present")
     else:
         report(
@@ -287,13 +399,21 @@ def check_workflows(root: Path) -> None:
             "no gitleaks/trufflehog workflow — GitHub push protection alone "
             "covers only high-confidence patterns",
         )
-    if "scorecard-action" in joined:
+    if re.search(r"\b(?:pip-audit|osv-scanner)\b", joined_all):
+        report("PASS", "dep-audit", "dependency vulnerability scanner (pip-audit/osv-scanner) present in workflows")
+    else:
+        report(
+            "WARN",
+            "dep-audit",
+            "no pip-audit or osv-scanner workflow step found — locked dependencies are not scanned for CVEs in CI",
+        )
+    if "scorecard-action" in joined_struct:
         report("PASS", "scorecard", "OpenSSF Scorecard workflow present")
     else:
         report("NOTE", "scorecard", "no Scorecard workflow (optional posture dashboard)")
     if re.search(
         r"attest-build-provenance|attest-sbom|actions/attest@|cyclonedx|anchore/sbom-action",
-        joined,
+        joined_all,
     ):
         report("PASS", "sbom-provenance", "SBOM/attestation step found in workflows")
     else:
@@ -303,14 +423,19 @@ def check_workflows(root: Path) -> None:
             "no SBOM/attestation step in workflows (optional; relevant at release)",
         )
     unpinned = []
-    uses_re = re.compile(r"^\s*(?:-\s*)?uses:\s*(['\"]?)([^'\"#\s]+)\1\s*$", re.MULTILINE)
-    for name, text in flows.items():
+    uses_re = re.compile(
+        r"(?:^\s*(?:-\s*)?|\{\s*|,\s*)['\"]?uses['\"]?\s*:\s*(['\"]?)([^'\"#\s,}]+)\1",
+        re.MULTILINE,
+    )
+    docker_digest_re = re.compile(r"@sha256:([0-9a-fA-F]{64})$")
+    for name, text in flows_struct.items():
         for m in uses_re.finditer(text):
             ref = m.group(2)
             if ref.startswith("./"):
                 continue
             if ref.startswith("docker://"):
-                if "@sha256:" not in ref:
+                dm = docker_digest_re.search(ref)
+                if not dm or set(dm.group(1)) == {"0"}:
                     unpinned.append(f"{name}:{ref}")
                 continue
             action, sep, pin = ref.partition("@")
@@ -323,6 +448,83 @@ def check_workflows(root: Path) -> None:
             f"{len(unpinned)} action ref(s) not pinned to a 40-char SHA or docker digest "
             f"(e.g. {unpinned[0]}) — see python-ci-github-actions for pinning policy",
         )
+
+
+def _strip_dockerfile_heredocs(text: str) -> str:
+    """Strip BuildKit heredoc bodies (`<<EOF ... EOF`) so embedded lines aren't parsed as instructions."""
+    out: list[str] = []
+    end_marker: str | None = None
+    heredoc_re = re.compile(r"<<-?['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
+    for ln in text.splitlines():
+        if end_marker is not None:
+            if ln.strip() == end_marker:
+                end_marker = None
+            continue
+        out.append(ln)
+        m = heredoc_re.search(ln)
+        if m:
+            end_marker = m.group(1)
+    return "\n".join(out)
+
+
+def check_dockerfile(root: Path) -> None:
+    dockerfile = root / "Dockerfile"
+    if not dockerfile.is_file():
+        return
+    text = _strip_dockerfile_heredocs(strip_comments(read(dockerfile)))
+    from_matches = list(
+        re.finditer(
+            r"^\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?",
+            text,
+            re.MULTILINE | re.IGNORECASE,
+        )
+    )
+    stage_aliases: set[str] = set()
+    unpinned_bases: list[str] = []
+    digest_re = re.compile(r"@sha256:([0-9a-fA-F]{64})$")
+    for m in from_matches:
+        img = m.group(1).strip()
+        alias = m.group(2).strip().lower() if m.group(2) else None
+        dm = digest_re.search(img)
+        has_valid_digest = bool(dm and set(dm.group(1)) != {"0"})
+        if img.lower() != "scratch" and img.lower() not in stage_aliases and not has_valid_digest:
+            unpinned_bases.append(img)
+        if alias:
+            stage_aliases.add(alias)
+    if unpinned_bases:
+        report(
+            "NOTE",
+            "dockerfile-base-pin",
+            f"Dockerfile base image(s) not pinned by valid @sha256 digest (e.g. {unpinned_bases[0]})",
+        )
+    else:
+        report("PASS", "dockerfile-base-pin", "Dockerfile base images pinned by @sha256 digest")
+
+    # Inspect USER strictly in the final runtime stage (after the last FROM instruction).
+    final_stage_text = text[from_matches[-1].end() :] if from_matches else text
+    users = [
+        m.group(1).strip().lower()
+        for m in re.finditer(r"^\s*USER\s+(\S+)", final_stage_text, re.MULTILINE | re.IGNORECASE)
+    ]
+    final_uid = users[-1].split(":", 1)[0] if users else ""
+    is_root_uid = final_uid == "root" or (final_uid.isascii() and final_uid.isdigit() and int(final_uid) == 0)
+    if not users or is_root_uid:
+        report(
+            "WARN",
+            "dockerfile-user",
+            "Dockerfile final stage runs as root (missing non-root USER instruction) — add a dedicated non-root USER",
+        )
+    else:
+        report("PASS", "dockerfile-user", f"Dockerfile final stage switches to non-root USER ({users[-1]})")
+
+    if not (root / ".dockerignore").is_file():
+        report(
+            "WARN",
+            "dockerignore",
+            "Dockerfile present without .dockerignore — .env, .git, and caches may leak into image build context",
+        )
+    else:
+        report("PASS", "dockerignore", ".dockerignore present")
 
 
 def check_misc(root: Path) -> None:
@@ -457,6 +659,7 @@ def main() -> int:
     check_lockfile(root)
     check_codeowners(root)
     check_workflows(root)
+    check_dockerfile(root)
     check_misc(root)
     gh_missing = False
     if args.github:
