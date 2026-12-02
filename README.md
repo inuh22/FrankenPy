@@ -148,24 +148,81 @@ discovered by skill-capable AI coding agents.
 
 ### Installing Skills
 
-**Recommended — Symlink from a full FrankenPy checkout** into your agent's
-skills directory (for example `.agents/skills/` or `~/.claude/skills/`):
+#### Option 1 — Quick Installer (Recommended, Cross-Platform: Linux, macOS, Windows)
+
+FrankenPy ships a pure Python 3.11+ stdlib installer ([install.py](install.py))
+plus a thin POSIX wrapper ([install.sh](install.sh)). It manages a local
+FrankenPy checkout (default `~/.local/share/frankenpy` on Linux/macOS or
+`%LOCALAPPDATA%\frankenpy` on Windows) so all relative links (`GUARDRAILS.md`,
+`SOURCES.md`, `NOTICE`) stay intact, and symlinks only the tracks you choose.
+
+**Linux / macOS / WSL (Netdata-style download-then-run):**
 
 ```bash
-# Example: install all 31 Core skills into a project's .agents/skills/
+# 1. Download (replace `main` with a release tag or 40-char commit SHA to pin)
+curl -fsSL https://raw.githubusercontent.com/inuh22/FrankenPy/main/install.sh -o /tmp/frankenpy-install.sh
+
+# 2. Preview planned changes without modifying disk (--dry-run)
+sh /tmp/frankenpy-install.sh --agent claude --scope user --dry-run
+
+# 3. Install the 31 Core web-development skills
+sh /tmp/frankenpy-install.sh --agent claude --scope user
+```
+
+**Windows (PowerShell — pure Python 3.11+, zero dependencies):**
+
+```powershell
+curl.exe -fsSL https://raw.githubusercontent.com/inuh22/FrankenPy/main/install.py -o "$env:TEMP\frankenpy-install.py"
+python "$env:TEMP\frankenpy-install.py" --agent claude --scope user --dry-run
+python "$env:TEMP\frankenpy-install.py" --agent claude --scope user
+```
+
+*(On Windows, directory symlinks require Windows Developer Mode, an elevated
+shell, or WSL.)*
+
+**Common installer options** (also works directly from a local clone via
+`./install.sh` or `python3 install.py`):
+
+```bash
+# List all 44 skills by track (31 Core, 7 Optional Extensions, 6 Native Extensions)
+python3 install.py --list
+
+# Install 31 Core skills into the current project for Codex / Gemini / Claude / all
+python3 install.py --agent codex --scope project
+python3 install.py --agent gemini --scope project
+python3 install.py --agent all --scope project
+
+# Add specific Optional or Native Extensions alongside Core
+python3 install.py --agent claude --scope user \
+  --extension python-fips-140-3-audit \
+  --extension python-mtls-security \
+  --native python-free-threaded-concurrency
+
+# Install all 44 skills, or pin a specific Git ref / commit SHA
+python3 install.py --agent claude --scope user --all
+python3 install.py --agent claude --scope user --ref <tag-or-40-char-sha>
+
+# Fast-forward the managed checkout and refresh symlinks
+python3 install.py --agent claude --scope user --update
+
+# Safely remove ONLY FrankenPy symlinks (never touches your own skills)
+python3 install.py --agent claude --scope user --uninstall
+```
+
+#### Option 2 — Manual Symlink from a Local Checkout
+
+If you prefer managing symlinks manually from a full FrankenPy clone:
+
+```bash
+git clone https://github.com/inuh22/FrankenPy.git /path/to/FrankenPy
+
+# Install all 31 Core skills into a project's .agents/skills/
 mkdir -p .agents/skills
 for skill in /path/to/FrankenPy/skills/*/*; do
   ln -s "$skill" ".agents/skills/$(basename "$skill")"
 done
-```
 
-For Claude Code user-wide installation, replace `.agents/skills` with
-`~/.claude/skills`. Opt in to `native-extensions/*` or `extensions/*`
-individually when your project uses C/C++/CUDA bindings, FIPS 140-3 audits,
-PyPI library publishing, LLM/MCP apps, Temporal, CLIs, Bash wrappers, or mTLS:
-
-```bash
-# Example: also enable FIPS audit and mTLS extensions
+# Optional: opt in to individual extensions or native extensions
 ln -s /path/to/FrankenPy/extensions/python-fips-140-3-audit .agents/skills/python-fips-140-3-audit
 ln -s /path/to/FrankenPy/extensions/python-mtls-security .agents/skills/python-mtls-security
 ```
@@ -309,10 +366,10 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the full
 
 **Copyright Ownership Scope:** The notice `Copyright (c) 2026 Juni (inuh22)` in root [LICENSE](LICENSE) and [NOTICE](NOTICE) applies **only** to original FrankenPy contributions, curation, security remediations, architecture, and documentation owned by `Juni (inuh22)`. Nothing in `LICENSE` or `NOTICE` claims ownership over third-party works.
 
-**MIT Primary License Scope & Repository File Breakdown (`166` Files Total, excl. `.git`):** FrankenPy uses the **MIT License** ([LICENSE](LICENSE), [LICENSES/MIT.txt](LICENSES/MIT.txt)) as its primary license for its **121 MIT-licensed files**, which include **both** original FrankenPy work owned by `Juni (inuh22)` **and** incorporated or adapted third-party MIT-licensed material (third-party MIT portions remain owned by their respective copyright holders under their original copyright notices, years, and MIT terms preserved in [NOTICE](NOTICE)). Across all 44 skills, **35 skills are MIT-only**, **2 skills are mixed MIT + Apache-2.0** (`python-uv-and-packaging`, `extensions/python-release-pipeline`), and **7 skills are Apache-2.0** (`extensions/python-fips-140-3-audit` and all 6 `native-extensions/*` skills). The full file breakdown is:
+**MIT Primary License Scope & Repository File Breakdown (`169` Files Total, excl. `.git`):** FrankenPy uses the **MIT License** ([LICENSE](LICENSE), [LICENSES/MIT.txt](LICENSES/MIT.txt)) as its primary license for its **124 MIT-licensed files**, which include **both** original FrankenPy work owned by `Juni (inuh22)` **and** incorporated or adapted third-party MIT-licensed material (third-party MIT portions remain owned by their respective copyright holders under their original copyright notices, years, and MIT terms preserved in [NOTICE](NOTICE)). Across all 44 skills, **35 skills are MIT-only**, **2 skills are mixed MIT + Apache-2.0** (`python-uv-and-packaging`, `extensions/python-release-pipeline`), and **7 skills are Apache-2.0** (`extensions/python-fips-140-3-audit` and all 6 `native-extensions/*` skills). The full file breakdown is:
 
 - **`112` MIT collection files:** Root baseline docs (`LICENSE`, `README.md`, `NOTICE`, `SOURCES.md`), all 35 MIT-only skills (32 adapted/independently authored MIT skills — including promoted `django-expert` and relocated `extensions/python-llm-and-mcp-security` — plus 3 original FrankenPy web-development skills: `fastapi-expert`, `python-web-deployment`, `python-web-cryptography`, `8` files), 3 original MIT reference guides (`django-expert/references/production-settings-and-migrations.md`, `python-pytest-and-tdd/references/web-api-and-db-testing.md`, `python-database-engineering/references/django-orm-and-migrations.md`), 3 MIT files in `python-uv-and-packaging`, and `extensions/python-release-pipeline/scripts/check_release_setup.py`.
-- **`9` additional MIT governance, documentation, test, and CI files:** [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [docs/AGENT_SMOKE_TESTS.md](docs/AGENT_SMOKE_TESTS.md), [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/dependabot.yml`](.github/dependabot.yml), [`.github/CODEOWNERS`](.github/CODEOWNERS), `tests/test_security_examples.py`, `tests/test_repo_integrity.py`, and `tests/test_helper_scripts.py` (original FrankenPy MIT contributions).
+- **`12` additional MIT installer, governance, documentation, test, and CI files:** [install.py](install.py), [install.sh](install.sh), [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [docs/AGENT_SMOKE_TESTS.md](docs/AGENT_SMOKE_TESTS.md), [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/dependabot.yml`](.github/dependabot.yml), [`.github/CODEOWNERS`](.github/CODEOWNERS), `tests/test_security_examples.py`, `tests/test_repo_integrity.py`, `tests/test_helper_scripts.py`, and `tests/test_installer.py` (original FrankenPy MIT contributions).
 - **`41` Apache-2.0 exception files:** Governed by [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt) (and [native-extensions/LICENSE](native-extensions/LICENSE) for `native-extensions/`), enumerated below.
 - **`3` canonical license copies:** [LICENSES/MIT.txt](LICENSES/MIT.txt), [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt), and [native-extensions/LICENSE](native-extensions/LICENSE).
 - **`1` repository configuration file:** `.gitignore`.

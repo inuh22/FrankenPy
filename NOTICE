@@ -10,8 +10,8 @@ LICENSE SCOPE & OWNERSHIP STATEMENT
    (inuh22). Nothing in LICENSE or this NOTICE claims ownership over
    third-party contributions.
 
-2. MIT Primary License Scope (112 MIT Collection Files + 9 Additional MIT
-   Governance, Documentation, Test, and CI Files = 121 MIT Files):
+2. MIT Primary License Scope (112 MIT Collection Files + 12 Additional MIT
+   Installer, Governance, Documentation, Test, and CI Files = 124 MIT Files):
    The 112 MIT collection files in FrankenPy include BOTH original FrankenPy
    work owned by Juni (inuh22) (including the 11 original web-development files
    added for fastapi-expert, python-web-deployment, python-web-cryptography,
@@ -21,12 +21,13 @@ LICENSE SCOPE & OWNERSHIP STATEMENT
    files do NOT all represent original work owned by Juni (inuh22); third-party
    MIT portions remain owned by their respective copyright holders under their
    original copyright notices, original copyright years, and the MIT License
-   terms preserved below. An additional 9 original FrankenPy MIT files provide
-   repository governance, documentation, testing, and CI automation
-   (SECURITY.md, CONTRIBUTING.md, docs/AGENT_SMOKE_TESTS.md,
-   .github/workflows/ci.yml, .github/dependabot.yml, .github/CODEOWNERS,
-   tests/test_security_examples.py, tests/test_repo_integrity.py, and
-   tests/test_helper_scripts.py).
+   terms preserved below. An additional 12 original FrankenPy MIT files provide
+   cross-platform installation, repository governance, documentation, testing,
+   and CI automation (install.py, install.sh, SECURITY.md, CONTRIBUTING.md,
+   docs/AGENT_SMOKE_TESTS.md, .github/workflows/ci.yml, .github/dependabot.yml,
+   .github/CODEOWNERS, tests/test_security_examples.py,
+   tests/test_repo_integrity.py, tests/test_helper_scripts.py, and
+   tests/test_installer.py).
 
 3. Non-Override Scope for Third-Party Works:
    Nothing in the root LICENSE or this NOTICE overrides or relicenses
@@ -38,11 +39,11 @@ LICENSE SCOPE & OWNERSHIP STATEMENT
 4. Repository File Breakdown, Canonical License Texts & Provenance Reference:
    See SOURCES.md for per-skill and per-script provenance, pinned upstream
    commit SHAs, file-level distribution licenses, and Apache-2.0 Section 4
-   modification records. Across the 166 files on disk (excluding .git):
+   modification records. Across the 169 files on disk (excluding .git):
      - 112 MIT collection files (incl. root LICENSE, README.md, NOTICE,
        SOURCES.md, MIT skills — 3 new original web-development skills and 3
        new original web-development reference guides — and 9 MIT helper scripts)
-     - 9 additional MIT governance, documentation, test, and CI files
+     - 12 additional MIT installer, governance, documentation, test, and CI files
      - 41 Apache-2.0 exception files (37 adapted/verbatim upstream + 4
        precautionary; enumerated below)
      - 3 canonical license copies:

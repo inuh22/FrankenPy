@@ -361,6 +361,8 @@ class TestLicensingAndHygiene(unittest.TestCase):
             "SOURCES.md",
             "GUARDRAILS.md",
             "README.md",
+            "install.py",
+            "install.sh",
             "SECURITY.md",
             "CONTRIBUTING.md",
             "LICENSES/MIT.txt",
