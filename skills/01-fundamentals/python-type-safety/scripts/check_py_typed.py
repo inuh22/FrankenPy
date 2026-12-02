@@ -59,39 +59,72 @@ def report(status: str, check: str, detail: str) -> None:
     print(f"{status} {check}: {detail}")
 
 
-def _namespace_subpackages(child: Path, base: Path) -> list[tuple[Path, str]]:
+_MAX_NS_DEPTH = 16
+_MAX_ARCHIVE_MEMBERS = 50_000
+_MAX_DECOMPRESSED_BYTES = 512 * 1024 * 1024
+
+
+class _BoundedStream:
+    def __init__(self, inner, limit: int) -> None:
+        self._inner = inner
+        self._limit = limit
+        self._read = 0
+
+    def read(self, size: int = -1) -> bytes:
+        data = self._inner.read(size)
+        self._read += len(data)
+        if self._read > self._limit:
+            raise ValueError(f"decompressed archive exceeds {self._limit} byte safety limit")
+        return data
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
+def _namespace_subpackages(child: Path, base: Path, *, _depth: int = 0) -> list[tuple[Path, str]]:
     """Return PEP 420 leaf subpackages (where PEP 561 places py.typed) under a namespace root."""
+    if _depth >= _MAX_NS_DEPTH or child.is_symlink():
+        return []
+    try:
+        entries = sorted(child.iterdir())
+    except OSError:
+        return []
     # If direct .py/.pyi/py.typed files exist in child itself, treat child as a PEP 420 package.
     if any(
-        p.is_file() and (p.name == "py.typed" or p.suffix in (".py", ".pyi"))
-        for p in child.iterdir()
+        not p.is_symlink() and p.is_file() and (p.name == "py.typed" or p.suffix in (".py", ".pyi"))
+        for p in entries
     ):
         return [(child, child.relative_to(base).as_posix())]
     found: list[tuple[Path, str]] = []
-    for sub in sorted(child.iterdir()):
-        if not sub.is_dir() or sub.name in SKIP_DIRS or sub.name.startswith("."):
+    for sub in entries:
+        if sub.is_symlink() or not sub.is_dir() or sub.name in SKIP_DIRS or sub.name.startswith("."):
             continue
-        if (sub / "__init__.py").is_file():
+        if not (sub / "__init__.py").is_symlink() and (sub / "__init__.py").is_file():
             found.append((sub, sub.relative_to(base).as_posix()))
         else:
-            found.extend(_namespace_subpackages(sub, base))
+            found.extend(_namespace_subpackages(sub, base, _depth=_depth + 1))
     return found
 
 
 def candidate_packages(root: Path) -> list[tuple[Path, str]]:
     """Import packages under <root>/src/ (preferred) or <root>/, supporting PEP 420 namespaces."""
     for base in (root / "src", root):
-        if not base.is_dir():
+        if base.is_symlink() or not base.is_dir():
+            continue
+        try:
+            children = sorted(base.iterdir())
+        except OSError:
             continue
         regular: list[tuple[Path, str]] = []
         namespaces: list[tuple[Path, str]] = []
-        for child in sorted(base.iterdir()):
+        for child in children:
             if (
-                child.is_dir()
+                not child.is_symlink()
+                and child.is_dir()
                 and child.name not in SKIP_DIRS
                 and not child.name.startswith(".")
             ):
-                if (child / "__init__.py").is_file():
+                if not (child / "__init__.py").is_symlink() and (child / "__init__.py").is_file():
                     regular.append((child, child.name))
                 else:
                     namespaces.extend(_namespace_subpackages(child, base))
@@ -112,8 +145,16 @@ def locate_package(root: Path, name: str | None) -> tuple[Path, str] | None:
             return None
         rel_pkg = name.replace(".", "/")
         for base in (root / "src", root):
+            if base.is_symlink() or not base.is_dir():
+                continue
             pkg = base / rel_pkg
-            if (pkg / "__init__.py").is_file() or (
+            try:
+                resolved_pkg = pkg.resolve()
+            except OSError:
+                continue
+            if pkg.is_symlink() or not resolved_pkg.is_relative_to(root):
+                continue
+            if (not (pkg / "__init__.py").is_symlink() and (pkg / "__init__.py").is_file()) or (
                 pkg.is_dir() and bool(_namespace_subpackages(pkg, base))
             ):
                 return pkg, rel_pkg
@@ -171,7 +212,11 @@ def check_wheel(dist: Path, pkg: str) -> None:
         return
     try:
         with zipfile.ZipFile(whl) as zf:
-            members = zf.namelist()
+            infos = zf.infolist()
+            if len(infos) > _MAX_ARCHIVE_MEMBERS:
+                report("ERROR", "wheel", f"{whl.name} exceeds {_MAX_ARCHIVE_MEMBERS} member safety limit")
+                return
+            members = [info.filename for info in infos]
     except (OSError, zipfile.BadZipFile) as exc:
         report("ERROR", "wheel", f"cannot read {whl.name}: {exc}")
         return
@@ -187,6 +232,8 @@ def check_wheel(dist: Path, pkg: str) -> None:
 
 
 def check_sdist(dist: Path, pkg: str) -> None:
+    import gzip
+
     sdist = newest(dist, "*.tar.gz")
     if sdist is None:
         report(
@@ -195,10 +242,17 @@ def check_sdist(dist: Path, pkg: str) -> None:
             f"no *.tar.gz in {dist} — skipping (sdist consumers rebuild from source)",
         )
         return
+    members: list[str] = []
     try:
-        with tarfile.open(sdist, "r:gz") as tf:
-            members = tf.getnames()
-    except (OSError, tarfile.TarError) as exc:
+        with gzip.open(sdist, "rb") as gz:
+            bounded = _BoundedStream(gz, _MAX_DECOMPRESSED_BYTES)
+            with tarfile.open(fileobj=bounded, mode="r|") as tf:
+                for member in tf:
+                    members.append(member.name)
+                    if len(members) > _MAX_ARCHIVE_MEMBERS:
+                        report("ERROR", "sdist", f"{sdist.name} exceeds {_MAX_ARCHIVE_MEMBERS} member safety limit")
+                        return
+    except (OSError, tarfile.TarError, EOFError, ValueError) as exc:
         report("ERROR", "sdist", f"cannot read {sdist.name}: {exc}")
         return
     if contains_marker(members, pkg):
@@ -240,7 +294,13 @@ def main() -> int:
     pkg_dir, pkg = found
 
     marker = pkg_dir / "py.typed"
-    if marker.is_file():
+    marker_ok = False
+    if not marker.is_symlink() and marker.is_file():
+        try:
+            marker_ok = marker.resolve().is_relative_to(root)
+        except OSError:
+            marker_ok = False
+    if marker_ok:
         report("OK", "source", f"{marker.relative_to(root)} exists")
     else:
         report(

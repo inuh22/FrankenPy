@@ -11,9 +11,12 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 def safe_resolve_child(base_dir: Path, untrusted_rel: str) -> Path:
     if "\x00" in untrusted_rel or not untrusted_rel:
         raise ValueError("Invalid or empty path")
+    posix = PurePosixPath(untrusted_rel)
     win = PureWindowsPath(untrusted_rel)
-    if PurePosixPath(untrusted_rel).is_absolute() or win.is_absolute() or win.drive:
+    if posix.is_absolute() or win.is_absolute() or win.drive:
         raise ValueError("Absolute or drive-prefixed paths are not permitted")
+    if ".." in posix.parts or ".." in win.parts:
+        raise PermissionError("Parent traversal segments are not permitted")
     base = base_dir.resolve(strict=True)
     raw_candidate = base / untrusted_rel
     cur = base
@@ -322,12 +325,13 @@ ALLOWED_IMAGE_FORMATS = frozenset({"JPEG", "PNG", "WEBP"})
 
 def sanitize_uploaded_image(raw_bytes: bytes) -> tuple[bytes, str]:
     """Verify and re-encode an image to strip EXIF/metadata and trailing polyglot payloads."""
-    with Image.open(io.BytesIO(raw_bytes)) as img:
+    allowed = list(ALLOWED_IMAGE_FORMATS)
+    with Image.open(io.BytesIO(raw_bytes), formats=allowed) as img:
         if img.format not in ALLOWED_IMAGE_FORMATS:
             raise ValueError(f"Unsupported image format: {img.format!r}")
         img.verify()
 
-    with Image.open(io.BytesIO(raw_bytes)) as img:
+    with Image.open(io.BytesIO(raw_bytes), formats=allowed) as img:
         clean = img.convert("RGB") if img.format == "JPEG" else img.convert("RGBA")
         out = io.BytesIO()
         target_format = "JPEG" if img.format == "JPEG" else "PNG"

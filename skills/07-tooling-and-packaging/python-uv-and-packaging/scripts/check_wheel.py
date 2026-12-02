@@ -84,10 +84,36 @@ def err(artifact: str, msg: str) -> None:
     errors.append(f"ERROR {artifact}: {msg}")
 
 
+_MAX_ARCHIVE_MEMBERS = 50_000
+_MAX_DECOMPRESSED_BYTES = 512 * 1024 * 1024  # 512 MiB cap against zip/tar bombs
+_READ_CHUNK_BYTES = 65_536
+
+
+class _BoundedStream:
+    """Wrap a binary stream and raise ValueError if total decompressed bytes exceed limit."""
+
+    def __init__(self, inner, limit: int) -> None:
+        self._inner = inner
+        self._limit = limit
+        self._read = 0
+
+    def read(self, size: int = -1) -> bytes:
+        data = self._inner.read(size)
+        self._read += len(data)
+        if self._read > self._limit:
+            raise ValueError(f"decompressed archive exceeds {self._limit} byte safety limit")
+        return data
+
+    def __getattr__(self, name: str):
+        return getattr(self._inner, name)
+
+
 def find_source_py_typed(root: Path) -> list[str]:
     """Return wheel-relative archive paths for every py.typed in the source tree."""
     found: list[str] = []
     for p in sorted(root.rglob("py.typed")):
+        if not p.is_file() or p.is_symlink():
+            continue
         rel = p.relative_to(root)
         if any(part in SOURCE_SKIP_DIRS for part in rel.parts):
             continue
@@ -102,7 +128,8 @@ def find_source_py_typed(root: Path) -> list[str]:
 def wheel_top_levels(names: list[str]) -> list[str]:
     tops = set()
     for n in names:
-        first = n.split("/", 1)[0]
+        clean = re.sub(r"^(?:\./)+", "", n)
+        first = clean.split("/", 1)[0]
         if first.endswith((".dist-info", ".data")) or not first:
             continue
         tops.add(first)
@@ -113,27 +140,47 @@ def check_wheel(path: Path, expected: list[str]) -> None:
     label = path.name
     try:
         with zipfile.ZipFile(path) as zf:
-            bad = zf.testzip()
-            if bad is not None:
-                err(label, f"corrupt zip member {bad!r}")
+            infos_list = zf.infolist()
+            if len(infos_list) > _MAX_ARCHIVE_MEMBERS:
+                err(label, f"wheel exceeds {_MAX_ARCHIVE_MEMBERS} member safety limit")
                 return
-            names = zf.namelist()
+            total_bytes = 0
+            names: list[str] = []
+            for info in infos_list:
+                names.append(info.filename)
+                try:
+                    with zf.open(info, "r") as zmember:
+                        while True:
+                            chunk = zmember.read(_READ_CHUNK_BYTES)
+                            if not chunk:
+                                break
+                            total_bytes += len(chunk)
+                            if total_bytes > _MAX_DECOMPRESSED_BYTES:
+                                err(
+                                    label,
+                                    f"wheel decompressed size exceeds {_MAX_DECOMPRESSED_BYTES} byte safety limit (possible zip bomb)",
+                                )
+                                return
+                except (zipfile.BadZipFile, RuntimeError):
+                    err(label, f"corrupt zip member {info.filename!r}")
+                    return
     except (zipfile.BadZipFile, OSError) as exc:
         err(label, f"not a valid zip/wheel: {exc}")
         return
 
+    norm_names = [re.sub(r"^(?:\./)+", "", n) for n in names]
     dist_infos = sorted(
-        {n.split("/", 1)[0] for n in names if n.split("/", 1)[0].endswith(".dist-info")}
+        {n.split("/", 1)[0] for n in norm_names if n.split("/", 1)[0].endswith(".dist-info")}
     )
     if len(dist_infos) != 1:
         err(label, f"expected exactly one *.dist-info directory, found {dist_infos or 'none'}")
     else:
         di = dist_infos[0]
         for required in ("METADATA", "WHEEL", "RECORD"):
-            if f"{di}/{required}" not in names:
+            if f"{di}/{required}" not in norm_names:
                 err(label, f"missing {di}/{required} — wheel is malformed and pip may reject it")
 
-    tops = wheel_top_levels(names)
+    tops = wheel_top_levels(norm_names)
     infos.append(f"INFO {label}: top-level entries: {', '.join(tops) if tops else '(none)'}")
     if not tops:
         err(label, "wheel contains no importable top-level package or module")
@@ -148,16 +195,25 @@ def check_wheel(path: Path, expected: list[str]) -> None:
         )
 
     for exp in expected:
-        if exp not in names:
+        if exp not in norm_names:
             err(label, f"expected file {exp!r} not found in wheel")
 
 
 def check_sdist(path: Path) -> None:
+    import gzip
+
     label = path.name
+    names: list[str] = []
     try:
-        with tarfile.open(path, "r:gz") as tf:
-            names = tf.getnames()
-    except (tarfile.TarError, OSError) as exc:
+        with gzip.open(path, "rb") as gz:
+            bounded = _BoundedStream(gz, _MAX_DECOMPRESSED_BYTES)
+            with tarfile.open(fileobj=bounded, mode="r|") as tf:
+                for member in tf:
+                    names.append(member.name)
+                    if len(names) > _MAX_ARCHIVE_MEMBERS:
+                        err(label, f"sdist exceeds {_MAX_ARCHIVE_MEMBERS} member safety limit")
+                        return
+    except (tarfile.TarError, OSError, EOFError, ValueError) as exc:
         err(label, f"not a valid .tar.gz sdist: {exc}")
         return
     norm_names = [re.sub(r"^(?:\./)+", "", n) for n in names]

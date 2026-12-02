@@ -48,8 +48,10 @@ VERSION_PREFIX_RE = re.compile(
     r"^v?(\d+(?:\.\d+)*)(?:[-._]?(a|alpha|b|beta|rc)(\d*))?(?:[-._]?post(\d*))?(?:[-._]?dev(\d*))?$",
     re.IGNORECASE,
 )
-USES_LINE_RE = re.compile(r"^(?:-\s+)?uses:\s*(['\"]?)([^'\"#\s]+)\1\s*$")
-BLOCK_SCALAR_RE = re.compile(r"(?::|\-)\s*[|>][+-]?\d*$")
+USES_LINE_RE = re.compile(
+    r"(?:^(?:-\s+)?|\{\s*|,\s*)['\"]?uses['\"]?\s*:\s*(['\"]?)([^'\"#\s,}]+)\1"
+)
+BLOCK_SCALAR_RE = re.compile(r"^((?:-\s+)?)[^#:\n\"']+:\s*[|>][+-]?\d*[+-]?\s*$")
 TOKEN_HINTS = ("PYPI_API_TOKEN", "UV_PUBLISH_TOKEN", "TWINE_PASSWORD", "TWINE_USERNAME")
 PUBLISH_HINTS = ("pypi", "uv publish", "twine upload")
 _PRE_RANK = {"a": 1, "alpha": 1, "b": 2, "beta": 2, "rc": 3}
@@ -264,8 +266,10 @@ def _iter_yaml_code_lines(text: str) -> list[tuple[int, str]]:
         if not cleaned:
             continue
         code_lines.append((indent, cleaned))
-        if BLOCK_SCALAR_RE.search(cleaned):
-            block_indent = indent
+        bm = BLOCK_SCALAR_RE.match(cleaned)
+        if bm:
+            # Include any "- " list-item prefix so sibling keys at the key column are NOT skipped.
+            block_indent = indent + len(bm.group(1))
     return code_lines
 
 
@@ -373,18 +377,19 @@ def check_publish_workflow(wf: Path, text: str, uncommented: str) -> None:
                         has_workflow_call = True
                 continue
 
-            m_perm = re.match(r"^permissions\s*:(.*)$", line)
+            m_perm = re.match(r"^['\"]?permissions['\"]?\s*:(.*)$", line)
             if m_perm:
                 section = "permissions"
                 in_top_permissions = True
                 rest = m_perm.group(1).strip()
-                if rest == "write-all" or _perm_has(rest, "id-token", "write"):
+                unquoted_rest = rest.strip("'\"")
+                if unquoted_rest == "write-all" or _perm_has(rest, "id-token", "write"):
                     top_id_token_write = True
-                if rest == "write-all" or _perm_has(rest, "contents", "write"):
+                if unquoted_rest == "write-all" or _perm_has(rest, "contents", "write"):
                     top_contents_write = True
                 continue
 
-            if re.match(r"^jobs\s*:", line):
+            if re.match(r"^['\"]?jobs['\"]?\s*:", line):
                 section = "jobs"
                 continue
             continue
@@ -393,11 +398,11 @@ def check_publish_workflow(wf: Path, text: str, uncommented: str) -> None:
             if on_child_indent is None:
                 on_child_indent = indent
             if indent == on_child_indent:
-                if re.match(r"^(?:-\s+)?['\"]?pull_request_target['\"]?(?:\s*:|$)", line, re.IGNORECASE):
+                if re.match(r"^(?:-\s+)?['\"]?pull_request_target['\"]?(?:\s*:|\s*[,\]\s]|$)", line, re.IGNORECASE):
                     dangerous_trigger = True
-                if re.match(r"^(?:-\s+)?['\"]?release['\"]?(?:\s*:|$)", line, re.IGNORECASE):
+                if re.match(r"^(?:-\s+)?['\"]?release['\"]?(?:\s*:|\s*[,\]\s]|$)", line, re.IGNORECASE):
                     has_tag_or_release_trigger = True
-                if re.match(r"^(?:-\s+)?['\"]?workflow_call['\"]?(?:\s*:|$)", line, re.IGNORECASE):
+                if re.match(r"^(?:-\s+)?['\"]?workflow_call['\"]?(?:\s*:|\s*[,\]\s]|$)", line, re.IGNORECASE):
                     has_workflow_call = True
             if re.match(r"^tags\s*:", line):
                 has_tag_or_release_trigger = True
@@ -414,26 +419,27 @@ def check_publish_workflow(wf: Path, text: str, uncommented: str) -> None:
             if job_indent is None:
                 job_indent = indent
             if indent == job_indent:
-                m_job = re.match(r"^([A-Za-z0-9_-]+)\s*:", line)
+                m_job = re.match(r"^['\"]?([A-Za-z0-9_-]+)['\"]?\s*:", line)
                 current_job = m_job.group(1) if m_job else None
                 job_perm_indent = None
                 if current_job:
                     jobs_info.setdefault(
                         current_job,
-                        {"id_token_write": False, "contents_write": False, "checkout": False},
+                        {"id_token_write": False, "contents_write": False, "checkout": False, "environment": False},
                     )
                 continue
             if current_job is None:
                 continue
             if job_perm_indent is not None and indent <= job_perm_indent:
                 job_perm_indent = None
-            m_jperm = re.match(r"^permissions\s*:(.*)$", line)
+            m_jperm = re.match(r"^['\"]?permissions['\"]?\s*:(.*)$", line)
             if m_jperm:
                 job_perm_indent = indent
                 rest = m_jperm.group(1).strip()
-                if rest == "write-all" or _perm_has(rest, "id-token", "write"):
+                unquoted_rest = rest.strip("'\"")
+                if unquoted_rest == "write-all" or _perm_has(rest, "id-token", "write"):
                     jobs_info[current_job]["id_token_write"] = True
-                if rest == "write-all" or _perm_has(rest, "contents", "write"):
+                if unquoted_rest == "write-all" or _perm_has(rest, "contents", "write"):
                     jobs_info[current_job]["contents_write"] = True
                 continue
             if job_perm_indent is not None and indent > job_perm_indent:
@@ -442,11 +448,12 @@ def check_publish_workflow(wf: Path, text: str, uncommented: str) -> None:
                 if _perm_has(line, "contents", "write"):
                     jobs_info[current_job]["contents_write"] = True
                 continue
-            if re.match(r"^environment\s*:", line):
+            if re.match(r"^['\"]?environment['\"]?\s*:", line):
                 has_environment = True
-            m_uses = USES_LINE_RE.match(line)
-            if m_uses and m_uses.group(2).startswith("actions/checkout"):
-                jobs_info[current_job]["checkout"] = True
+                jobs_info[current_job]["environment"] = True
+            for m_uses in USES_LINE_RE.finditer(line):
+                if m_uses.group(2).startswith("actions/checkout"):
+                    jobs_info[current_job]["checkout"] = True
 
     if dangerous_trigger:
         add(
@@ -492,14 +499,23 @@ def check_publish_workflow(wf: Path, text: str, uncommented: str) -> None:
                 f"job `{job_name}` combines `id-token: write` with `actions/checkout` — isolate OIDC publishing in a no-checkout job",
             )
 
-    if has_environment:
+    id_token_jobs = [jn for jn, info in jobs_info.items() if info["id_token_write"]]
+    ungated_id_token_jobs = [jn for jn in id_token_jobs if not jobs_info[jn]["environment"]]
+    if id_token_jobs and not ungated_id_token_jobs:
+        add("OK", "environment", rel, "gated environment present on OIDC publish job(s)")
+    elif not id_token_jobs and has_environment:
         add("OK", "environment", rel, "gated environment present")
     else:
+        detail = (
+            f"OIDC publish job(s) {', '.join(ungated_id_token_jobs)} lack `environment:`"
+            if ungated_id_token_jobs
+            else "no `environment:` on the publish job"
+        )
         add(
             "WARN",
             "environment",
             rel,
-            "no `environment:` on the publish job — no human approval gate, and the PyPI publisher entry cannot pin one",
+            f"{detail} — no human approval gate, and the PyPI publisher entry cannot pin one",
         )
     if has_workflow_call:
         add(

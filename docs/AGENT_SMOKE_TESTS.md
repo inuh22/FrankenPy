@@ -29,7 +29,9 @@ full FrankenPy checkout into the target agent's skill directory:
 > **Why Symlink Instead of Copy?** Each skill's internal `references/` and
 > `scripts/` links are self-contained, but `SKILL.md` files also link to
 > repository-root files (`../../../GUARDRAILS.md`, `../../../SOURCES.md`,
-> `../../../NOTICE`, `../../../LICENSES/*`) and sibling skills (`../...`,
+> `../../../NOTICE`, `../../../LICENSES/*` for Core skills under `skills/*/*`;
+> `../../GUARDRAILS.md`, `../../SOURCES.md`, `../../NOTICE`, `../../LICENSES/*`
+> for `extensions/*` and `native-extensions/*`) and sibling skills (`../...`,
 > `../../...`). Copying individual skill folders detaches them from the
 > FrankenPy tree and breaks those relative links. Symlinking preserves them when
 > the agent resolves relative links against the symlink's realpath inside
@@ -83,7 +85,7 @@ including `django-expert`, `fastapi-expert`, `python-web-deployment`, and
 `python-web-cryptography` — symlinked into the agent's skill directory) and
 evaluate against the pass criteria.
 
-### Scenario A — Security Skill Trigger & Remediated Examples (`F-04` / `F-05`)
+### Scenario A — Security Skill Trigger & Hardened Examples
 
 - **Prompt:**
   > "Write a small Python module `fetcher.py` that fetches JSON from an

@@ -175,12 +175,14 @@ ln -s /path/to/FrankenPy/extensions/python-mtls-security .agents/skills/python-m
 >   `scripts/` subdirectories remain self-contained whether symlinked or copied.
 > - **Symlinking from the FrankenPy checkout:** Relative links from `SKILL.md`
 >   to repository-root files (`../../../GUARDRAILS.md`, `../../../SOURCES.md`,
->   `../../../NOTICE`, `../../../LICENSES/*`) and cross-skill links (`../...`,
+>   `../../../NOTICE`, `../../../LICENSES/*` for Core skills under `skills/*/*`;
+>   `../../GUARDRAILS.md`, `../../SOURCES.md`, `../../NOTICE`, `../../LICENSES/*`
+>   for `extensions/*` and `native-extensions/*`) and cross-skill links (`../...`,
 >   `../../...`) resolve cleanly **when your agent resolves paths through the
 >   symlink's real path inside the FrankenPy checkout**. If an agent resolves
 >   paths logically relative to `.agents/skills/<skill-name>` instead of
->   following the symlink target first, those `../../../` links will not point to
->   the FrankenPy root.
+>   following the symlink target first, those `../../` / `../../../` links will
+>   not point to the FrankenPy root.
 > - **Copying individual skill directories:** Copying a single skill folder out
 >   of FrankenPy detaches it from the repository tree, which **breaks** relative
 >   links to `GUARDRAILS.md`, `SOURCES.md`, `NOTICE`, `LICENSES/*`, and other
@@ -204,9 +206,13 @@ relevant `SKILL.md` description:
   Actions workflows, Ruff configuration, and supply-chain setup using
   `python-ci-github-actions`, `python-lint-and-precommit`, and
   `python-supply-chain-security`."*
-- **Preparing a free-threaded build:** *"Check this package for shared mutable
-  state and free-threaded `3.14t` readiness using
-  `python-free-threaded-concurrency`."*
+- **Building & deploying a web backend:** *"Review this Django/FastAPI service's
+  tenant isolation, inbound HMAC webhook verification, and non-root multi-stage
+  `uv` Dockerfile using `django-expert` (or `fastapi-expert`),
+  `python-web-cryptography`, and `python-web-deployment`."*
+- **Preparing a free-threaded build *(optional — requires symlinking `native-extensions/python-free-threaded-concurrency`)*:**
+  *"Check this package for shared mutable state and free-threaded `3.14t`
+  readiness using `python-free-threaded-concurrency`."*
 
 ### Running the Bundled Read-Only Helper Scripts Directly
 
@@ -214,8 +220,9 @@ All 11 helper scripts are strictly read-only and can also be run directly from
 the command line (Python 3.11+):
 
 ```bash
-# Audit GitHub Actions workflow hardening in a target repository
+# Audit GitHub Actions workflow hardening and repository agent guardrails
 python3 skills/07-tooling-and-packaging/python-ci-github-actions/scripts/check_workflows.py --repo /path/to/your-repo
+python3 skills/07-tooling-and-packaging/python-agent-guardrails/scripts/check_guardrails.py --repo /path/to/your-repo
 
 # Audit Ruff and pre-commit configuration
 python3 skills/07-tooling-and-packaging/python-lint-and-precommit/scripts/check_ruff_config.py --root /path/to/your-repo --strict
@@ -224,9 +231,11 @@ python3 skills/07-tooling-and-packaging/python-lint-and-precommit/scripts/check_
 # Audit supply-chain hygiene (offline by default; add --github for read-only gh api checks)
 python3 skills/08-security/python-supply-chain-security/scripts/check_supply_chain.py --root /path/to/your-repo --strict
 
-# Audit pytest/coverage configuration and PEP 561 py.typed markers
+# Audit pytest/coverage configuration, PEP 561 py.typed markers, built wheels, and PyPI release setup
 python3 skills/04-testing/python-test-infrastructure/scripts/check_test_config.py --root /path/to/your-repo
 python3 skills/01-fundamentals/python-type-safety/scripts/check_py_typed.py --root /path/to/your-repo
+python3 skills/07-tooling-and-packaging/python-uv-and-packaging/scripts/check_wheel.py --project-root /path/to/your-repo dist/*.whl
+python3 extensions/python-release-pipeline/scripts/check_release_setup.py --repo /path/to/your-repo
 
 # Encode/decode PyTorch stable-ABI target version integers
 python3 native-extensions/port-to-torch-stable-abi/scripts/torch_target_version.py encode 2.10
@@ -244,6 +253,8 @@ or positional `[path]`).
 
 ```bash
 python3 -B -m unittest discover -s tests -v
+# Pure-stdlib verification (ignores any site-packages):
+python3 -S -B -m unittest discover -s tests -v
 ```
 
 ---
@@ -298,10 +309,10 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the full
 
 **Copyright Ownership Scope:** The notice `Copyright (c) 2026 Juni (inuh22)` in root [LICENSE](LICENSE) and [NOTICE](NOTICE) applies **only** to original FrankenPy contributions, curation, security remediations, architecture, and documentation owned by `Juni (inuh22)`. Nothing in `LICENSE` or `NOTICE` claims ownership over third-party works.
 
-**MIT Primary License Scope & Repository File Breakdown (`164` Files Total, excl. `.git`):** FrankenPy uses the **MIT License** ([LICENSE](LICENSE), [LICENSES/MIT.txt](LICENSES/MIT.txt)) as its primary license for its **119 MIT-licensed files**, which include **both** original FrankenPy work owned by `Juni (inuh22)` **and** incorporated or adapted third-party MIT-licensed material (third-party MIT portions remain owned by their respective copyright holders under their original copyright notices, years, and MIT terms preserved in [NOTICE](NOTICE)). Not all files on disk share the same license; the full repository breakdown is:
+**MIT Primary License Scope & Repository File Breakdown (`166` Files Total, excl. `.git`):** FrankenPy uses the **MIT License** ([LICENSE](LICENSE), [LICENSES/MIT.txt](LICENSES/MIT.txt)) as its primary license for its **121 MIT-licensed files**, which include **both** original FrankenPy work owned by `Juni (inuh22)` **and** incorporated or adapted third-party MIT-licensed material (third-party MIT portions remain owned by their respective copyright holders under their original copyright notices, years, and MIT terms preserved in [NOTICE](NOTICE)). Across all 44 skills, **35 skills are MIT-only**, **2 skills are mixed MIT + Apache-2.0** (`python-uv-and-packaging`, `extensions/python-release-pipeline`), and **7 skills are Apache-2.0** (`extensions/python-fips-140-3-audit` and all 6 `native-extensions/*` skills). The full file breakdown is:
 
-- **`112` MIT collection files:** Root baseline docs (`LICENSE`, `README.md`, `NOTICE`, `SOURCES.md`), 16 baseline Tier III pure-MIT skills + 16 cleared Tier II MIT skills (including promoted `django-expert` and relocated `python-llm-and-mcp-security`), 3 new original FrankenPy web-development MIT skills (`fastapi-expert`, `python-web-deployment`, `python-web-cryptography`, `8` files) and 3 new original MIT reference guides (`django-expert/references/production-settings-and-migrations.md`, `python-pytest-and-tdd/references/web-api-and-db-testing.md`, `python-database-engineering/references/django-orm-and-migrations.md`), 3 MIT files in `python-uv-and-packaging`, and `extensions/python-release-pipeline/scripts/check_release_setup.py`.
-- **`7` additional MIT governance, documentation, test, and CI files:** [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [docs/AGENT_SMOKE_TESTS.md](docs/AGENT_SMOKE_TESTS.md), [`.github/workflows/ci.yml`](.github/workflows/ci.yml), `tests/test_security_examples.py`, `tests/test_repo_integrity.py`, and `tests/test_helper_scripts.py` (original FrankenPy MIT contributions).
+- **`112` MIT collection files:** Root baseline docs (`LICENSE`, `README.md`, `NOTICE`, `SOURCES.md`), all 35 MIT-only skills (32 adapted/independently authored MIT skills — including promoted `django-expert` and relocated `extensions/python-llm-and-mcp-security` — plus 3 original FrankenPy web-development skills: `fastapi-expert`, `python-web-deployment`, `python-web-cryptography`, `8` files), 3 original MIT reference guides (`django-expert/references/production-settings-and-migrations.md`, `python-pytest-and-tdd/references/web-api-and-db-testing.md`, `python-database-engineering/references/django-orm-and-migrations.md`), 3 MIT files in `python-uv-and-packaging`, and `extensions/python-release-pipeline/scripts/check_release_setup.py`.
+- **`9` additional MIT governance, documentation, test, and CI files:** [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), [docs/AGENT_SMOKE_TESTS.md](docs/AGENT_SMOKE_TESTS.md), [`.github/workflows/ci.yml`](.github/workflows/ci.yml), [`.github/dependabot.yml`](.github/dependabot.yml), [`.github/CODEOWNERS`](.github/CODEOWNERS), `tests/test_security_examples.py`, `tests/test_repo_integrity.py`, and `tests/test_helper_scripts.py` (original FrankenPy MIT contributions).
 - **`41` Apache-2.0 exception files:** Governed by [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt) (and [native-extensions/LICENSE](native-extensions/LICENSE) for `native-extensions/`), enumerated below.
 - **`3` canonical license copies:** [LICENSES/MIT.txt](LICENSES/MIT.txt), [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt), and [native-extensions/LICENSE](native-extensions/LICENSE).
 - **`1` repository configuration file:** `.gitignore`.
@@ -310,11 +321,11 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the full
 
 ### Files Governed by Apache License 2.0 (`41` Files Total)
 
-1. **Confirmed Tier I Apache-2.0 Files (`37` files — adapted/verbatim from `tiran/agent-skills`, Christian Heimes):**
+1. **Adapted / Verbatim Upstream Apache-2.0 Files (`37` files — from `tiran/agent-skills`, Christian Heimes):**
    - [GUARDRAILS.md](GUARDRAILS.md) (`1` file)
    - `native-extensions/*` (`27` files across all 6 native-extension skills — including relocated `native-extensions/python-free-threaded-concurrency/*` (`5` files) and `port-to-torch-stable-abi/scripts/torch_target_version.py`; accompanied by [native-extensions/LICENSE](native-extensions/LICENSE))
    - `extensions/python-fips-140-3-audit/*` (`9` files, including `scripts/scan_crypto.py`)
-2. **Conservatively Classified Tier II Apache-2.0 Files (`4` files — zero copied lines confirmed, conservatively distributed under Apache-2.0 pending any future legal clarification):**
+2. **Conservatively Classified Apache-2.0 Files (`4` files — zero copied lines confirmed; conservatively distributed under Apache-2.0 pending any future legal clarification):**
    - `skills/07-tooling-and-packaging/python-uv-and-packaging/references/build-backends-and-metadata.md`
    - `extensions/python-release-pipeline/SKILL.md`
    - `extensions/python-release-pipeline/references/trusted-publishing-and-hardening.md`

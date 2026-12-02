@@ -10,8 +10,8 @@ LICENSE SCOPE & OWNERSHIP STATEMENT
    (inuh22). Nothing in LICENSE or this NOTICE claims ownership over
    third-party contributions.
 
-2. MIT Primary License Scope (112 MIT Collection Files + 7 Additional MIT
-   Governance, Documentation, Test, and CI Files = 119 MIT Files):
+2. MIT Primary License Scope (112 MIT Collection Files + 9 Additional MIT
+   Governance, Documentation, Test, and CI Files = 121 MIT Files):
    The 112 MIT collection files in FrankenPy include BOTH original FrankenPy
    work owned by Juni (inuh22) (including the 11 original web-development files
    added for fastapi-expert, python-web-deployment, python-web-cryptography,
@@ -21,11 +21,12 @@ LICENSE SCOPE & OWNERSHIP STATEMENT
    files do NOT all represent original work owned by Juni (inuh22); third-party
    MIT portions remain owned by their respective copyright holders under their
    original copyright notices, original copyright years, and the MIT License
-   terms preserved below. An additional 7 original FrankenPy MIT files provide
+   terms preserved below. An additional 9 original FrankenPy MIT files provide
    repository governance, documentation, testing, and CI automation
    (SECURITY.md, CONTRIBUTING.md, docs/AGENT_SMOKE_TESTS.md,
-   .github/workflows/ci.yml, tests/test_security_examples.py,
-   tests/test_repo_integrity.py, and tests/test_helper_scripts.py).
+   .github/workflows/ci.yml, .github/dependabot.yml, .github/CODEOWNERS,
+   tests/test_security_examples.py, tests/test_repo_integrity.py, and
+   tests/test_helper_scripts.py).
 
 3. Non-Override Scope for Third-Party Works:
    Nothing in the root LICENSE or this NOTICE overrides or relicenses
@@ -37,13 +38,13 @@ LICENSE SCOPE & OWNERSHIP STATEMENT
 4. Repository File Breakdown, Canonical License Texts & Provenance Reference:
    See SOURCES.md for per-skill and per-script provenance, pinned upstream
    commit SHAs, file-level distribution licenses, and Apache-2.0 Section 4
-   modification records. Across the 164 files on disk (excluding .git):
+   modification records. Across the 166 files on disk (excluding .git):
      - 112 MIT collection files (incl. root LICENSE, README.md, NOTICE,
        SOURCES.md, MIT skills — 3 new original web-development skills and 3
        new original web-development reference guides — and 9 MIT helper scripts)
-     - 7 additional MIT governance, documentation, test, and CI files
-     - 41 Apache-2.0 exception files (37 confirmed Tier I + 4 precautionary
-       Tier II; enumerated below)
+     - 9 additional MIT governance, documentation, test, and CI files
+     - 41 Apache-2.0 exception files (37 adapted/verbatim upstream + 4
+       precautionary; enumerated below)
      - 3 canonical license copies:
          - LICENSES/MIT.txt             (Verbatim MIT License reference)
          - LICENSES/Apache-2.0.txt      (Verbatim Apache License, Version 2.0)
@@ -54,7 +55,7 @@ LICENSE SCOPE & OWNERSHIP STATEMENT
 APACHE-2.0 LICENSED FILES (41 FILES — GOVERNED BY LICENSES/Apache-2.0.txt)
 ================================================================================
 
-A. Confirmed Tier I Apache-2.0 Files (37 files — adapted/verbatim from
+A. Adapted / Verbatim Upstream Apache-2.0 Files (37 files — from
    tiran/agent-skills, Apache License, Version 2.0, author Christian Heimes):
    1. GUARDRAILS.md (1 file; modified derivative)
    2. native-extensions/port-to-meson-python/* (3 files)
@@ -69,7 +70,7 @@ A. Confirmed Tier I Apache-2.0 Files (37 files — adapted/verbatim from
    8. extensions/python-fips-140-3-audit/* (9 files, incl.
       scripts/scan_crypto.py)
 
-B. Precautionary Tier II Apache-2.0 Files (4 files):
+B. Precautionary Apache-2.0 Files (4 files):
    Direct file-level inspection confirmed zero copied lines from
    tiran/agent-skills in these four files. However, because their build-backend
    taxonomy and multi-stage release workflow structure present provenance
@@ -96,11 +97,11 @@ INCORPORATED THIRD-PARTY ATTRIBUTION & COPYRIGHT NOTICES
    (upstream LICENSE contains only the uninstantiated Apache-2.0 Appendix
    template; no copyright year is invented here).
    License: Apache License, Version 2.0 (see LICENSES/Apache-2.0.txt)
-   Notes: Retained and adapted Tier I skills and files (crypto-fips-audit,
+   Notes: Retained and adapted upstream skills and files (crypto-fips-audit,
    port-to-free-threaded-python, native-extensions/*, GUARDRAILS.md,
-   scripts/scan_crypto.py, and
+   extensions/python-fips-140-3-audit/scripts/scan_crypto.py, and
    native-extensions/port-to-torch-stable-abi/scripts/torch_target_version.py),
-   together with the four precautionary Apache-2.0 Tier II files listed in
+   together with the four precautionary Apache-2.0 files listed in
    Section B above, carry explicit SPDX-License-Identifier: Apache-2.0
    declarations and modification notices in each file and in SOURCES.md per
    Apache-2.0 Section 4(b).

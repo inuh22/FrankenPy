@@ -93,17 +93,32 @@ _SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     "private_key",
     "authorization",
     "cookie",
+    "session_id",
+    "jwt",
+    "ssn",
+    "credit_card",
+    "card_number",
+    "iban",
 )
+_PII_KEY_SUFFIXES: tuple[str, ...] = ("_email", "_phone", "_phone_number")
+_SAFE_META_SUFFIXES: tuple[str, ...] = ("_count", "_verified", "_sent", "_enabled", "_limit", "_budget")
+_CAMEL_RE = re.compile(r"([a-z0-9])([A-Z])")
 _BEARER_RE = re.compile(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")
-_DSN_CRED_RE = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s:@]*:[^/\s@]+)@")
+_DSN_CRED_RE = re.compile(
+    r"(?<![A-Za-z0-9+.-])([A-Za-z][A-Za-z0-9+.-]{0,31}://)([^/\s:@]{0,128}:[^/\s@]{1,256})@"
+)
 _CTRL_RE = re.compile(r"[\r\n\x00-\x1f\x7f]")
 _CTRL_KEEP_NL_RE = re.compile(r"[\r\x00-\x09\x0b-\x1f\x7f]")
 _MAX_SCRUB_DEPTH = 16
 
 
 def _is_sensitive_key(key: Any) -> bool:
-    normalized = str(key).strip().lower().replace("-", "_")
+    normalized = _CAMEL_RE.sub(r"\1_\2", str(key).strip()).lower().replace("-", "_")
     if normalized in _REDACTED_KEYS:
+        return True
+    if normalized.endswith(_SAFE_META_SUFFIXES):
+        return False
+    if normalized == "phone_number" or normalized.endswith(_PII_KEY_SUFFIXES):
         return True
     padded = f"_{normalized}_"
     return any(f"_{part}_" in padded for part in _SENSITIVE_KEY_PARTS)
@@ -111,7 +126,8 @@ def _is_sensitive_key(key: Any) -> bool:
 
 def _scrub_string(value: str, *, preserve_newlines: bool = False) -> str:
     cleaned = _BEARER_RE.sub(r"\1 [REDACTED]", value)
-    cleaned = _DSN_CRED_RE.sub(r"\1[REDACTED]@", cleaned)
+    if "://" in cleaned:
+        cleaned = _DSN_CRED_RE.sub(r"\1[REDACTED]@", cleaned)
     ctrl_re = _CTRL_KEEP_NL_RE if preserve_newlines else _CTRL_RE
     return ctrl_re.sub(" ", cleaned)
 

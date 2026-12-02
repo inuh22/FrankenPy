@@ -49,3 +49,6 @@ Desktop.ini
 .env
 .env.*
 !.env.example
+
+# Local AI-agent settings
+.claude/settings.local.json

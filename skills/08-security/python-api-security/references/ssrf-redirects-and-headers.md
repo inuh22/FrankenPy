@@ -55,10 +55,12 @@ def _assert_global_ip(raw_ip: str) -> str:
     return str(ip)
 
 def validate_outbound_url(url: str, allowed_hosts: frozenset[str] | None = None) -> tuple[str, list[str]]:
+    if not url or any(ord(ch) <= 32 or ord(ch) == 127 for ch in url):
+        raise ValueError("URL must not contain control or whitespace characters")
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError("Only https URLs with a valid hostname are permitted")
-    if parsed.username or parsed.password:
+    if parsed.username or parsed.password or "@" in parsed.netloc:
         raise ValueError("Userinfo in URL is not permitted")
     port = 443 if parsed.port is None else parsed.port
     if port not in ALLOWED_PORTS:
@@ -133,10 +135,12 @@ async def async_validate_outbound_url(
     url: str,
     allowed_hosts: frozenset[str] | None = None,
 ) -> tuple[str, list[str]]:
+    if not url or any(ord(ch) <= 32 or ord(ch) == 127 for ch in url):
+        raise ValueError("URL must not contain control or whitespace characters")
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname:
         raise ValueError("Only https URLs with a valid hostname are permitted")
-    if parsed.username or parsed.password:
+    if parsed.username or parsed.password or "@" in parsed.netloc:
         raise ValueError("Userinfo in URL is not permitted")
     port = 443 if parsed.port is None else parsed.port
     if port not in ALLOWED_PORTS:
@@ -325,6 +329,10 @@ def create_app(*, redis_url: str, cors_allowed_origins: str) -> FastAPI:
     app.add_middleware(SlowAPIMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     origins = [origin.strip() for origin in cors_allowed_origins.split(",") if origin.strip()]
+    if not origins or any(o == "*" or not o.startswith(("https://", "http://")) for o in origins):
+        raise ValueError(
+            "cors_allowed_origins must list explicit http(s) origins (never '*') when allow_credentials=True"
+        )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,

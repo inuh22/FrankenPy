@@ -257,7 +257,8 @@ def check_hook_script(script: Path, event: str, root: Path) -> None:
                     f"line {lineno}: exit code 1 does NOT block — only exit 2 does (or decision JSON on stdout); plain text with any other code is logged and the action proceeds",
                 )
                 break
-    if event == "Stop" and "stop_hook_active" not in text:
+    code_text = "\n".join(ln.split("#", 1)[0] for ln in text.splitlines())
+    if event == "Stop" and "stop_hook_active" not in code_text:
         report(
             "ERROR",
             str(script),
@@ -266,7 +267,7 @@ def check_hook_script(script: Path, event: str, root: Path) -> None:
     if (
         event == "Stop"
         and (root / ".pre-commit-config.yaml").is_file()
-        and not re.search(r"\b(?:pre-commit|ruff|pytest)\b", text)
+        and not re.search(r"\b(?:pre-commit|ruff|pytest)\b", code_text)
     ):
         report(
             "WARN",
@@ -332,7 +333,7 @@ def main() -> int:
             if gi.is_file()
             else []
         )
-        if not any("settings.local.json" in ln for ln in gi_active):
+        if not any("settings.local.json" in ln and not ln.startswith("!") for ln in gi_active):
             if local.is_file():
                 report(
                     "ERROR",

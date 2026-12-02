@@ -39,8 +39,11 @@ import sys
 from pathlib import Path
 
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*(['\"]?)([^'\"#\s]+)\1\s*(?:#.*)?$")
-JOB_KEY_RE = re.compile(r"^(\s+)([A-Za-z_][A-Za-z0-9_-]*):\s*(?:#.*)?$")
+DOCKER_DIGEST_RE = re.compile(r"@sha256:([0-9a-fA-F]{64})$")
+USES_RE = re.compile(
+    r"(?:^\s*(?:-\s+)?|\{\s*|,\s*)['\"]?uses['\"]?\s*:\s*(['\"]?)([^'\"#\s,}]+)\1"
+)
+JOB_KEY_RE = re.compile(r"^(\s+)['\"]?([A-Za-z_][A-Za-z0-9_-]*)['\"]?:\s*(?:#.*)?$")
 # Capture full indent up to the mapping key (including any "- " list-item prefix)
 # so sibling keys in the same list-item mapping are never swallowed as block-scalar text.
 BLOCK_SCALAR_RE = re.compile(r"^(\s*(?:-\s+)?)[^#:\n]+:\s*[|>][+-]?\d*[+-]?\s*(?:#.*)?$")
@@ -99,41 +102,41 @@ def indent_of(line: str) -> int:
 
 
 def check_uses(path: Path, lineno: int, line: str) -> None:
-    m = USES_RE.match(line)
-    if not m:
-        return
-    ref = m.group(2)
-    if ref.startswith("./"):
-        return  # same-repo action/workflow: no ref to pin
-    if ref.startswith("docker://"):
-        if "@sha256:" not in ref:
+    code_only = strip_comment(line)
+    for m in USES_RE.finditer(code_only):
+        ref = m.group(2)
+        if ref.startswith("./"):
+            continue  # same-repo action/workflow: no ref to pin
+        if ref.startswith("docker://"):
+            dm = DOCKER_DIGEST_RE.search(ref)
+            if not dm or set(dm.group(1)) == {"0"}:
+                add(
+                    "ERROR",
+                    path,
+                    lineno,
+                    "E001",
+                    f"docker action {ref!r} is not pinned by a valid 64-hex digest (@sha256:...)",
+                )
+            continue
+        if "@" not in ref:
             add(
                 "ERROR",
                 path,
                 lineno,
                 "E001",
-                f"docker action {ref!r} is not pinned by digest (@sha256:...)",
+                f"action {ref!r} has no ref at all — pin to a full commit SHA",
             )
-        return
-    if "@" not in ref:
-        add(
-            "ERROR",
-            path,
-            lineno,
-            "E001",
-            f"action {ref!r} has no ref at all — pin to a full commit SHA",
-        )
-        return
-    pin = ref.rsplit("@", 1)[1]
-    if not SHA_RE.match(pin):
-        add(
-            "ERROR",
-            path,
-            lineno,
-            "E001",
-            f"action {ref!r} pinned to mutable ref {pin!r} — use the full 40-char "
-            "commit SHA with a trailing `# vX.Y.Z` comment",
-        )
+            continue
+        pin = ref.rsplit("@", 1)[1]
+        if not SHA_RE.match(pin):
+            add(
+                "ERROR",
+                path,
+                lineno,
+                "E001",
+                f"action {ref!r} pinned to mutable ref {pin!r} — use the full 40-char "
+                "commit SHA with a trailing `# vX.Y.Z` comment",
+            )
 
 
 def check_python_versions(path: Path, code_lines: list[tuple[int, str]]) -> None:
@@ -201,7 +204,7 @@ def job_blocks(code_lines: list[tuple[int, str]]) -> list[tuple[str, int, list[t
     blocks: list[tuple[str, int, list[tuple[int, str]]]] = []
     try:
         jobs_pos = next(
-            idx for idx, (_, ln) in enumerate(code_lines) if re.match(r"^jobs:\s*(#.*)?$", ln)
+            idx for idx, (_, ln) in enumerate(code_lines) if re.match(r"^['\"]?jobs['\"]?:\s*(#.*)?$", ln)
         )
     except StopIteration:
         return blocks
@@ -237,7 +240,7 @@ def check_file(path: Path, require_merge_group: bool) -> None:
         code_only = strip_comment(ln)
         check_uses(path, n, ln)
         if re.search(
-            r"^\s*(?:on\s*:\s*(?:\[[^\]]*\b)?)?(?:-\s+)?['\"]?pull_request_target['\"]?(?:\s*:|\s*[,\]\s]|$)",
+            r"^\s*(?:['\"]?on['\"]?\s*:\s*(?:\[[^\]]*\b)?)?(?:-\s+)?['\"]?pull_request_target['\"]?(?:\s*:|\s*[,\]\s]|$)",
             code_only,
         ):
             add(
@@ -248,7 +251,7 @@ def check_file(path: Path, require_merge_group: bool) -> None:
                 "pull_request_target trigger — runs with base-repo secrets on "
                 "untrusted fork input; audit or replace with pull_request",
             )
-        if re.match(r"^\s*permissions\s*:\s*['\"]?write-all['\"]?\s*$", code_only):
+        if re.match(r"^\s*['\"]?permissions['\"]?\s*:\s*['\"]?write-all['\"]?\s*$", code_only):
             add(
                 "ERROR",
                 path,
@@ -262,7 +265,7 @@ def check_file(path: Path, require_merge_group: bool) -> None:
 
     jobs = job_blocks(code_lines)
     has_top_permissions = any(
-        indent_of(ln) == 0 and re.match(r"^permissions\s*:", strip_comment(ln))
+        indent_of(ln) == 0 and re.match(r"^['\"]?permissions['\"]?\s*:", strip_comment(ln))
         for _, ln in code_lines
     )
     if not has_top_permissions:

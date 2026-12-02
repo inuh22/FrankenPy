@@ -14,6 +14,8 @@ from django.db.models import F
 
 
 def reserve_inventory(order_id: int, product_id: int, qty: int) -> None:
+    if qty <= 0:
+        raise ValueError("qty must be a positive integer")
     with transaction.atomic():
         product = Product.objects.select_for_update().get(pk=product_id)
         if product.stock < qty:
@@ -95,7 +97,11 @@ DATABASES = {
         # Persistent connections with liveness check (set CONN_MAX_AGE=0 behind PgBouncer transaction pooling).
         "CONN_MAX_AGE": 60,
         "CONN_HEALTH_CHECKS": True,
-        "OPTIONS": {"sslmode": "require"},
+        # Production TLS verification (local dev Docker Postgres typically overrides via DATABASE_URL).
+        "OPTIONS": {
+            "sslmode": "verify-full",
+            "sslrootcert": os.environ.get("PGSSLROOTCERT", "system"),
+        },
     }
 }
 ```
@@ -164,6 +170,9 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.CursorPagination",
     "PAGE_SIZE": 25,
+    # Match your exact trusted reverse-proxy hop count (0 if exposed directly, 1 behind Nginx, 2 behind CDN+Nginx).
+    # Leaving NUM_PROXIES unset allows clients to bypass throttling by spoofing X-Forwarded-For.
+    "NUM_PROXIES": 1,
     "DEFAULT_THROTTLE_CLASSES": [
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.UserRateThrottle",

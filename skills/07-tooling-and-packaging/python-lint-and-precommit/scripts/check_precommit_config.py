@@ -43,7 +43,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 SHA_RE = re.compile(r"^[0-9a-fA-F]{40}$")
-MUTABLE_REVS = {"main", "master", "head", "latest", "develop", "dev", "trunk", ""}
+MUTABLE_REVS = {
+    "main",
+    "master",
+    "head",
+    "latest",
+    "develop",
+    "dev",
+    "trunk",
+    "nightly",
+    "canary",
+    "staging",
+    "release",
+    "edge",
+    "next",
+    "",
+}
 LEGACY_STAGES = {"commit": "pre-commit", "push": "pre-push", "merge-commit": "pre-merge-commit"}
 DEFAULT_INSTALLED = {"pre-commit"}  # what plain `pre-commit install` wires up
 RUFF_LINT_IDS = {"ruff", "ruff-check"}
@@ -287,7 +302,7 @@ def main() -> int:
 
     for repo in repos:
         local = repo.url in ("local", "meta")
-        norm_url = repo.url.removesuffix(".git")
+        norm_url = repo.url.removesuffix(".git").lower()
 
         if norm_url.endswith("pre-commit/mirrors-prettier"):
             errors.append(
@@ -401,10 +416,15 @@ def main() -> int:
             "`pre-commit autoupdate --freeze` pins full SHAs (tags can be re-pointed)"
         )
 
-    all_hook_ids = {h.hook_id.lower() for r in repos for h in r.hooks}
+    active_secret_hook_ids = {
+        h.hook_id.lower()
+        for r in repos
+        for h in r.hooks
+        if set(h.list_of("stages")) != {"manual"}
+    }
     has_secret_hook = any(
         hid == "detect-private-key" or "gitleaks" in hid or "trufflehog" in hid
-        for hid in all_hook_ids
+        for hid in active_secret_hook_ids
     )
     if not has_secret_hook:
         notes.append(

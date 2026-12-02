@@ -20,7 +20,8 @@ STALE_APACHE_MOD_RE = re.compile(r"Apache-2\.0\s+§4\s+Modification\s+Notice")
 
 SECRET_PATTERNS = (
     ("aws_key", re.compile(r"AKIA[0-9A-Z]{16}")),
-    ("gh_pat", re.compile(r"gh[pousr]_[A-Za-z0-9_]{36,}")),
+    ("gh_pat", re.compile(r"gh[pousr]_[A-Za-z0-9_]{36,}|github_pat_[A-Za-z0-9_]{22,}")),
+    ("pypi_token", re.compile(r"pypi-[A-Za-z0-9_-]{32,}")),
     ("private_key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     ("stripe_key", re.compile(r"sk_(?:live|test)_[0-9a-zA-Z]{24,}")),
 )
@@ -332,7 +333,7 @@ class TestRepoMetadataAndLinks(unittest.TestCase):
                 if not path_part:
                     continue
                 resolved = (mf.parent / path_part).resolve()
-                if not resolved.exists():
+                if not resolved.exists() or not resolved.is_relative_to(REPO_ROOT):
                     broken.append((str(mf.relative_to(REPO_ROOT)), target))
         self.assertEqual(broken, [], f"Broken local Markdown links: {broken}")
 
@@ -366,6 +367,8 @@ class TestLicensingAndHygiene(unittest.TestCase):
             "LICENSES/Apache-2.0.txt",
             "native-extensions/LICENSE",
             ".github/workflows/ci.yml",
+            ".github/dependabot.yml",
+            ".github/CODEOWNERS",
             "docs/AGENT_SMOKE_TESTS.md",
         )
         for rel in required:
@@ -996,6 +999,20 @@ class TestLicensingAndHygiene(unittest.TestCase):
         self.assertIn("python-web-deployment", smoke)
         self.assertIn("python-web-cryptography", smoke)
         self.assertIn("django-expert", smoke)
+
+        # Ensure internal audit/remediation jargon does not leak into public root docs.
+        internal_jargon_re = re.compile(
+            r"\b(?:D-0[1-9]|SEC-\d{2}|TC-\d{2}|F-0[1-9]|Tier\s+(?:I|II|III)|Phases?\s+1[–-]4)\b"
+        )
+        for doc_name, content in (
+            ("README.md", readme),
+            ("SOURCES.md", sources),
+            ("NOTICE", notice),
+            ("CONTRIBUTING.md", contributing),
+            ("docs/AGENT_SMOKE_TESTS.md", smoke),
+        ):
+            hits = internal_jargon_re.findall(content)
+            self.assertEqual(hits, [], f"Internal audit jargon leaked into {doc_name}: {hits}")
 
         # 4. Symlink installation of all 31 Core skills resolves GUARDRAILS.md cleanly.
         with tempfile.TemporaryDirectory() as td:

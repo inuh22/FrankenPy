@@ -16,8 +16,10 @@ guidelines below before opening a pull request.
    guidance proportional to ordinary Python web applications (modular monolith,
    structured JSON logs with redaction, simple deployment) while keeping
    enterprise patterns clearly tiered. Do not duplicate canonical security
-   helpers (`safe_fetch_json`, safe archive extraction, `redact_sensitive_fields`,
-   `AppSettings`) across skills — link to the canonical owner instead.
+   helpers (`safe_fetch_json`, `is_safe_relative_redirect`, safe archive
+   extraction, `redact_sensitive_fields`, `AppSettings`,
+   `verify_webhook_signature`) across skills — link to the canonical owner
+   instead.
 3. **Security-first defaults:** Every code example must use secure defaults
    (e.g., parameterized SQL, `Path.is_relative_to`, `shell=False` with `"--"`,
    streaming size limits, `follow_redirects=False`, constant-time secret
@@ -74,6 +76,10 @@ Run the standard-library test suite (no third-party dependencies required):
 
 ```bash
 python3 -B -m unittest discover -s tests -v
+# Pure-stdlib verification (ignores site-packages):
+python3 -S -B -m unittest discover -s tests -v
+# Workflow hardening self-check:
+python3 -B skills/07-tooling-and-packaging/python-ci-github-actions/scripts/check_workflows.py --repo . --require-merge-group --strict
 ```
 
 For helper scripts, verify `--help` and read-only behavior against temporary

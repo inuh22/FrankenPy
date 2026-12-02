@@ -1096,9 +1096,14 @@ class TestWebDevPhase3HelperScriptFixes(unittest.TestCase):
             (root / ".pre-commit-config.yaml").write_text("repos: []\n", encoding="utf-8")
             # Python PreToolUse hook containing `return 1` in a helper function must NOT false-positive
             (hooks / "pre.py").write_text("def count():\n    return 1\n", encoding="utf-8")
-            # Stop hook running ruff & pytest with stop_hook_active guard must NOT false-warn on literal pre-commit
+            # Stop hook running ruff & pytest with executable stop_hook_active guard must NOT false-warn
             (hooks / "stop.py").write_text(
-                "import sys\n# checks stop_hook_active then runs ruff and pytest\n",
+                "import json, subprocess, sys\n"
+                "data = json.load(sys.stdin)\n"
+                "if data.get('stop_hook_active'):\n"
+                "    sys.exit(0)\n"
+                "subprocess.run(['ruff', 'check', '.'], check=False)\n"
+                "subprocess.run(['pytest'], check=False)\n",
                 encoding="utf-8",
             )
             (claude / "settings.json").write_text(
@@ -1212,6 +1217,144 @@ class TestWebDevPhase3HelperScriptFixes(unittest.TestCase):
             res_rf = _run_script(SCRIPTS["check_ruff_config"], "--root", str(r_rf), "--strict")
             self.assertEqual(res_rf.returncode, 1)
             self.assertIn('disables or omits "S"', res_rf.stderr)
+
+    def test_read_only_audit_script_dos_and_bypass_fixes(self) -> None:
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # 1. check_ruff_config.py: brace-bomb capped, out-of-repo glob rejected, ruff.toml audited, wildcard per-file S caught
+            r_ruff = Path(tmp) / "ruff_dos"
+            r_ruff.mkdir()
+            (r_ruff / "app.py").write_text("x = 1\n", encoding="utf-8")
+            brace_bomb = "{a,b}" * 25 + ".py"
+            (r_ruff / "pyproject.toml").write_text(
+                '[project]\nrequires-python = ">=3.11"\n[tool.ruff.lint]\nselect = ["E", "F", "S"]\n',
+                encoding="utf-8",
+            )
+            (r_ruff / "ruff.toml").write_text(
+                'target-version = "py311"\n'
+                '[lint]\nselect = ["E", "F", "S"]\n'
+                '[lint.per-file-ignores]\n'
+                f'"{brace_bomb}" = ["E501"]\n'
+                '"../../../../etc/passwd" = ["E501"]\n'
+                '"*.py" = ["S"]\n',
+                encoding="utf-8",
+            )
+            t0 = time.monotonic()
+            res_r = _run_script(SCRIPTS["check_ruff_config"], "--root", str(r_ruff), "--strict")
+            self.assertLess(time.monotonic() - t0, 2.0)
+            self.assertEqual(res_r.returncode, 1)
+            self.assertIn("escapes repo root", res_r.stderr)
+            self.assertIn('disables "S"', res_r.stderr)
+
+            # 2. check_py_typed.py: cyclic symlink does not crash, symlinked py.typed rejected
+            r_pt = Path(tmp) / "pytyped_sym"
+            (r_pt / "src" / "ns").mkdir(parents=True)
+            (r_pt / "src" / "ns" / "loop").symlink_to(r_pt / "src")
+            res_loop = _run_script(SCRIPTS["check_py_typed"], "--root", str(r_pt), "--source-only")
+            self.assertNotIn("RecursionError", res_loop.stderr)
+            outside = Path(tmp) / "outside_py_typed"
+            outside.write_text("", encoding="utf-8")
+            (r_pt / "src" / "pkg").mkdir()
+            (r_pt / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+            (r_pt / "src" / "pkg" / "py.typed").symlink_to(outside)
+            res_sym = _run_script(SCRIPTS["check_py_typed"], "--root", str(r_pt), "--package", "pkg", "--source-only")
+            self.assertEqual(res_sym.returncode, 1)
+
+            # 3. check_wheel.py: leading ./ in wheel member still flags LEAK_TOP_LEVELS
+            r_whl = Path(tmp) / "whl_dotslash"
+            (r_whl / "dist").mkdir(parents=True)
+            whl_path = r_whl / "dist" / "demo-1.0.0-py3-none-any.whl"
+            with zipfile.ZipFile(whl_path, "w") as zf:
+                zf.writestr("demo/__init__.py", "")
+                zf.writestr("./tests/test_leak.py", "")
+                zf.writestr("demo-1.0.0.dist-info/METADATA", "Name: demo\n")
+                zf.writestr("demo-1.0.0.dist-info/WHEEL", "Wheel-Version: 1.0\n")
+                zf.writestr("demo-1.0.0.dist-info/RECORD", "")
+            res_w = _run_script(SCRIPTS["check_wheel"], str(r_whl / "dist"))
+            self.assertEqual(res_w.returncode, 1)
+            self.assertIn("top-level 'tests' leaked", res_w.stderr)
+
+            # 4. check_workflows.py: flow mapping uses, quoted write-all, and all-zero docker digest caught
+            r_wf = Path(tmp) / "wf_bypass"
+            (r_wf / ".github" / "workflows").mkdir(parents=True)
+            (r_wf / ".github" / "workflows" / "ci.yml").write_text(
+                'name: CI\n"on": [push]\n"permissions": "write-all"\n"jobs":\n  build:\n    runs-on: ubuntu-latest\n    steps:\n'
+                '      - { uses: actions/checkout@v4 }\n'
+                '      - uses: docker://alpine@sha256:' + ("0" * 64) + "\n",
+                encoding="utf-8",
+            )
+            res_wf = _run_script(SCRIPTS["check_workflows"], "--repo", str(r_wf))
+            self.assertEqual(res_wf.returncode, 1)
+            self.assertIn("E004", res_wf.stderr)
+            self.assertEqual(res_wf.stderr.count("E001"), 2)
+
+            # 5. check_release_setup.py: environment must be on id-token job; sibling checkout after `- run: |` caught
+            r_rel = Path(tmp) / "rel_env"
+            (r_rel / ".github" / "workflows").mkdir(parents=True)
+            (r_rel / "pyproject.toml").write_text('[project]\nname = "demo"\nversion = "1.0.0"\n', encoding="utf-8")
+            (r_rel / ".github" / "workflows" / "release.yml").write_text(
+                "name: Release\n"
+                "on:\n  push:\n    tags: ['v*']\n"
+                "permissions: {}\n"
+                "jobs:\n"
+                "  test:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    environment: staging\n"
+                "    steps:\n"
+                "      - run: pytest\n"
+                "  publish:\n"
+                "    runs-on: ubuntu-latest\n"
+                "    permissions:\n"
+                "      id-token: write\n"
+                "    steps:\n"
+                "      - run: |\n"
+                "          echo prep\n"
+                "        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd\n"
+                "      - uses: pypa/gh-action-pypi-publish@ed0c53931b1dc9bd32cbe73a98c7f6766f8a527e\n",
+                encoding="utf-8",
+            )
+            res_rel = _run_script(SCRIPTS["check_release_setup"], "--repo", str(r_rel))
+            rel_out = res_rel.stdout + res_rel.stderr
+            self.assertIn("WARN environment", rel_out)
+            self.assertIn("WARN oidc-isolation", rel_out)
+
+            # 6. check_supply_chain.py: ownerless CODEOWNERS, USER 00, and run-body codeql spoofing caught
+            r_sc = Path(tmp) / "sc_bypass"
+            (r_sc / ".github" / "workflows").mkdir(parents=True)
+            (r_sc / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+            (r_sc / ".github" / "CODEOWNERS").write_text("/.github/\n", encoding="utf-8")
+            (r_sc / ".dockerignore").write_text(".git\n", encoding="utf-8")
+            (r_sc / "Dockerfile").write_text(
+                "FROM python:3.13-slim@sha256:" + ("0" * 64) + "\nUSER 00\n",
+                encoding="utf-8",
+            )
+            (r_sc / ".github" / "workflows" / "fake.yml").write_text(
+                "name: Fake\non: [push]\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n"
+                "      - run: |\n          echo codeql-action scorecard-action\n",
+                encoding="utf-8",
+            )
+            res_sc = _run_script(SCRIPTS["check_supply_chain"], "--root", str(r_sc))
+            self.assertIn("WARN codeowners:", res_sc.stdout)
+            self.assertIn("WARN dockerfile-user:", res_sc.stdout)
+            self.assertIn("NOTE dockerfile-base-pin:", res_sc.stdout)
+            self.assertIn("WARN codeql:", res_sc.stdout)
+
+            # 7. check_guardrails.py: comment-only stop_hook_active and .gitignore negation fail
+            r_gr = Path(tmp) / "gr_bypass"
+            (r_gr / ".claude" / "hooks").mkdir(parents=True)
+            (r_gr / "AGENTS.md").write_text("# Rules\n", encoding="utf-8")
+            (r_gr / ".pre-commit-config.yaml").write_text("repos: []\n", encoding="utf-8")
+            (r_gr / ".gitignore").write_text("!.claude/settings.local.json\n", encoding="utf-8")
+            (r_gr / ".claude" / "hooks" / "stop.py").write_text("# stop_hook_active ruff pytest\npass\n", encoding="utf-8")
+            (r_gr / ".claude" / "settings.json").write_text(
+                '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"python3 $CLAUDE_PROJECT_DIR/.claude/hooks/stop.py"}]}]}}\n',
+                encoding="utf-8",
+            )
+            res_gr = _run_script(SCRIPTS["check_guardrails"], "--root", str(r_gr), "--strict")
+            self.assertEqual(res_gr.returncode, 1)
+            self.assertIn("without a stop_hook_active guard", res_gr.stderr)
+            self.assertIn("is not in .gitignore", res_gr.stdout)
 
 
 if __name__ == "__main__":

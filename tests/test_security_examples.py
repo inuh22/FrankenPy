@@ -2046,6 +2046,166 @@ class TestWebDevPhase2CoreGaps(unittest.TestCase):
         self.assertEqual(asyncio.run(_send_req([(b"content-length", b"-1")], [b"a"])), 400)
         self.assertEqual(asyncio.run(_send_req([(b"content-length", b"4")], [b"12345", b"67890"])), 413)
 
+    def test_read_only_audit_webdev_security_fixes(self) -> None:
+        import asyncio
+        import time
+
+        # 1. _DSN_CRED_RE ReDoS fixed + camelCase & prefixed PII/session redaction (preserving safe meta keys)
+        log_skill = REPO_ROOT / "skills/08-security/python-security-logging-and-errors/SKILL.md"
+        red_ns = _load_namespace(_extract_code_block(log_skill, "def redact_sensitive_fields("))
+        redact = red_ns["redact_sensitive_fields"]
+
+        big_blob = "A" * 50_000
+        t0 = time.monotonic()
+        ev = redact(None, "info", {"payload": big_blob, "dsn": "postgresql+asyncpg://app:supersecret@db:5432/prod"})  # type: ignore[operator]
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 0.5, f"Redactor took {elapsed:.2f}s on 50KB input (possible ReDoS)")
+        self.assertEqual(ev["payload"], big_blob)
+        self.assertEqual(ev["dsn"], "postgresql+asyncpg://[REDACTED]@db:5432/prod")
+
+        ev_keys = redact(  # type: ignore[operator]
+            None,
+            "info",
+            {
+                "accessToken": "tok-1",
+                "clientSecret": "sec-2",
+                "userPassword": "pw-3",
+                "privateKey": "pk-4",
+                "csrfToken": "csrf-5",
+                "sessionId": "sid-6",
+                "user_session_id": "sid-7",
+                "user_jwt": "jwt-8",
+                "user_email": "alice@example.com",
+                "customerEmail": "bob@example.com",
+                "phone_number": "+15551234567",
+                "billing_card_number": "4111-1111",
+                # Web-dev debug fields that MUST remain readable
+                "email_verified": True,
+                "email_sent": True,
+                "token_count": 42,
+                "max_tokens": 1024,
+            },
+        )
+        for secret_key in (
+            "accessToken",
+            "clientSecret",
+            "userPassword",
+            "privateKey",
+            "csrfToken",
+            "sessionId",
+            "user_session_id",
+            "user_jwt",
+            "user_email",
+            "customerEmail",
+            "phone_number",
+            "billing_card_number",
+        ):
+            self.assertEqual(ev_keys[secret_key], "[REDACTED]", f"Key {secret_key!r} was not redacted")
+        self.assertTrue(ev_keys["email_verified"])
+        self.assertTrue(ev_keys["email_sent"])
+        self.assertEqual(ev_keys["token_count"], 42)
+        self.assertEqual(ev_keys["max_tokens"], 1024)
+
+        # 2. resolve_safe_path & safe_resolve_child block nonexistent/../symlink bypass
+        sc_skill = REPO_ROOT / "skills/08-security/python-secure-coding/SKILL.md"
+        fh_ref = REPO_ROOT / "skills/08-security/python-secure-coding/references/file-handling-and-zip-slip.md"
+        fn_skill = _load_namespace(_extract_code_block(sc_skill, "def resolve_safe_path("))["resolve_safe_path"]
+        fn_ref = _load_namespace(_extract_code_block(fh_ref, "def safe_resolve_child("))["safe_resolve_child"]
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "uploads"
+            base.mkdir()
+            secret_file = base / "tenant_b.txt"
+            secret_file.write_text("secret", encoding="utf-8")
+            (base / "link_in_base").symlink_to(secret_file)
+            for fn in (fn_skill, fn_ref):
+                with self.assertRaises(PermissionError):
+                    fn(base, "nonexistent_dir/../link_in_base")  # type: ignore[operator]
+
+        # 3. SSRF validator rejects empty userinfo and raw control/whitespace chars
+        fake_httpx = types.ModuleType("httpx")
+        sync_code = _extract_code_block(SSRF_REF, "def safe_fetch_json(")
+        async_code = _extract_code_block(SSRF_REF, "async def async_safe_fetch_json(")
+        ssrf_ns = _load_namespace(sync_code + "\n" + async_code, extra_modules={"httpx": fake_httpx})
+        for bad_url in (
+            "https://@api.example.com/v1",
+            "https://:@api.example.com/v1",
+            "https://api.example.com/\tpath",
+            "https://api.example.com/path\r\n",
+        ):
+            with self.assertRaises(ValueError):
+                ssrf_ns["validate_outbound_url"](bad_url, frozenset({"api.example.com"}))  # type: ignore[operator]
+            with self.assertRaises(ValueError):
+                asyncio.run(ssrf_ns["async_validate_outbound_url"](bad_url, frozenset({"api.example.com"})))  # type: ignore[operator]
+
+        # 4. Starlette create_app fails closed on '*' or empty origins with allow_credentials=True
+        fake_fa = types.ModuleType("fastapi")
+        fake_fa_mw = types.ModuleType("fastapi.middleware")
+        fake_fa_cors = types.ModuleType("fastapi.middleware.cors")
+        fake_slow = types.ModuleType("slowapi")
+        fake_slow_err = types.ModuleType("slowapi.errors")
+        fake_slow_mw = types.ModuleType("slowapi.middleware")
+        fake_slow_util = types.ModuleType("slowapi.util")
+
+        class _StubApp:
+            def __init__(self) -> None:
+                self.state = types.SimpleNamespace()
+
+            def add_exception_handler(self, *a, **kw) -> None:
+                pass
+
+            def add_middleware(self, *a, **kw) -> None:
+                pass
+
+            def post(self, *a, **kw):
+                return lambda fn: fn
+
+        class _StubLimiter:
+            def __init__(self, **kw) -> None:
+                pass
+
+            def limit(self, *a, **kw):
+                return lambda fn: fn
+
+        fake_fa.FastAPI = _StubApp  # type: ignore[attr-defined]
+        fake_fa.Request = object  # type: ignore[attr-defined]
+        fake_fa_cors.CORSMiddleware = object  # type: ignore[attr-defined]
+        fake_slow.Limiter = _StubLimiter  # type: ignore[attr-defined]
+        fake_slow._rate_limit_exceeded_handler = lambda *a: None  # type: ignore[attr-defined]
+        fake_slow_err.RateLimitExceeded = Exception  # type: ignore[attr-defined]
+        fake_slow_mw.SlowAPIMiddleware = object  # type: ignore[attr-defined]
+        fake_slow_util.get_remote_address = lambda r: "127.0.0.1"  # type: ignore[attr-defined]
+        mw_code = _extract_code_block(SSRF_REF, "class SecurityHeadersMiddleware:")
+        app_code = _extract_code_block(SSRF_REF, "def create_app(")
+        app_ns = _load_namespace(
+            mw_code + "\n" + app_code,
+            extra_modules={
+                "fastapi": fake_fa,
+                "fastapi.middleware": fake_fa_mw,
+                "fastapi.middleware.cors": fake_fa_cors,
+                "slowapi": fake_slow,
+                "slowapi.errors": fake_slow_err,
+                "slowapi.middleware": fake_slow_mw,
+                "slowapi.util": fake_slow_util,
+            },
+        )
+        for bad_origins in ("*", "https://app.example.com, *", "", "ftp://bad.example.com"):
+            with self.assertRaises(ValueError):
+                app_ns["create_app"](redis_url="redis://localhost:6379/0", cors_allowed_origins=bad_origins)  # type: ignore[operator]
+        self.assertIsNotNone(
+            app_ns["create_app"](redis_url="redis://localhost:6379/0", cors_allowed_origins="https://app.example.com")  # type: ignore[operator]
+        )
+
+        # 5. Django NUM_PROXIES, verify-full, qty<=0; Nginx $remote_addr & non-writable app code; Pillow formats
+        dj_prod = (REPO_ROOT / "skills/02-architecture/django-expert/references/production-settings-and-migrations.md").read_text(encoding="utf-8")
+        self.assertIn('"NUM_PROXIES": 1', dj_prod)
+        self.assertIn('"sslmode": "verify-full"', dj_prod)
+        self.assertIn("if qty <= 0:", dj_prod)
+        dep_doc = (REPO_ROOT / "skills/07-tooling-and-packaging/python-web-deployment/references/docker-servers-and-nginx.md").read_text(encoding="utf-8")
+        self.assertIn("proxy_set_header X-Forwarded-For $remote_addr;", dep_doc)
+        self.assertNotIn("--chown=appuser:appuser", dep_doc)
+        self.assertNotIn("@sha256:00000000", dep_doc)
+        self.assertIn("formats=allowed", fh_ref.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()

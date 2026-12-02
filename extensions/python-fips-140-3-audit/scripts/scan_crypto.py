@@ -17,7 +17,10 @@
 #   - Replaced deprecated 32-bit `macholib.SymbolTable` usage with direct 32/64-bit
 #     `LC_SYMTAB` (`nlist`/`nlist_64`) parsing and added lazy/upward Mach-O dylib commands.
 #   - Hardened PE parsing with `errors="replace"` decoding and `DIRECTORY_ENTRY_DELAY_IMPORT`.
-#   - Streamed `_scan_strings` in bounded chunks instead of full-file `read_bytes()`.
+#   - Streamed `_scan_strings` in bounded chunks instead of full-file `read_bytes()` and
+#     bounded banner regex lengths below `_SCAN_OVERLAP_BYTES` to prevent boundary drops.
+#   - Bounded Mach-O `LC_SYMTAB` reads against file size/safety ceilings, capped per-symbol
+#     string scan, switched `_macho_name` to `errors="replace"`, and used PE `fast_load=True`.
 #   - Returned exit code 2 when optional binary-parser dependencies are missing and
 #     updated reference path to `references/binary-inspection.md`.
 """Cross-format crypto evidence reader for compiled extensions.
@@ -66,9 +69,9 @@ CRYPTO_SYM = re.compile(
     r"|Crypt(?:Acquire|Create|Decrypt|Encrypt|Gen|Hash|Import|Sign|Verify)\w*"  # Windows CryptoAPI
     r"|CCCrypt\w*|CCKeyDerivation\w*|CCHmac\w*|SecKey\w*"  # macOS CommonCrypto / Security
 )
-# Version banners / fork tells found in a raw string scan.
+# Version banners / fork tells found in a raw string scan (bounded below _SCAN_OVERLAP_BYTES).
 CRYPTO_STR = re.compile(
-    rb"OpenSSL \d[\w.\- ]+|OPENSSLDIR|BoringSSL|AWS-LC(?: [\w.\-]+)?|aws-lc-fips(?:-[\w.\-]+)?"
+    rb"OpenSSL \d[\w.\- ]{1,128}|OPENSSLDIR|BoringSSL|AWS-LC(?: [\w.\-]{1,64})?|aws-lc-fips(?:-[\w.\-]{1,64})?"
     rb"|LibreSSL|libsodium|/ring-\d|/openssl-sys-\d|/aws-lc-"
     rb"|GnuTLS|libgcrypt|Libgcrypt|nettle|NSS ",  # GnuTLS / libgcrypt / nettle / NSS
 )
@@ -223,17 +226,27 @@ def _read_macho(path: Path) -> Report:
             endian = getattr(header, "endian", "<")
             entry_struct = struct.Struct(f"{endian}IBBH{'Q' if is_64 else 'I'}")
             base = getattr(header, "offset", 0)
-            fh.seek(base + symtab_cmd.stroff)
-            strtab = fh.read(symtab_cmd.strsize)
-            fh.seek(base + symtab_cmd.symoff)
-            raw_syms = fh.read(symtab_cmd.nsyms * entry_struct.size)
-            for n_strx, n_type, _n_sect, _n_desc, _n_value in entry_struct.iter_unpack(raw_syms):
+            file_size = path.stat().st_size
+            str_off = base + symtab_cmd.stroff
+            sym_off = base + symtab_cmd.symoff
+            if str_off < 0 or sym_off < 0 or str_off >= file_size or sym_off >= file_size:
+                continue
+            str_len = min(symtab_cmd.strsize, file_size - str_off, _MAX_MACHO_STRTAB_BYTES)
+            max_syms = min(symtab_cmd.nsyms, _MAX_MACHO_SYMS, (file_size - sym_off) // entry_struct.size)
+            if str_len <= 0 or max_syms <= 0:
+                continue
+            fh.seek(str_off)
+            strtab = fh.read(str_len)
+            fh.seek(sym_off)
+            raw_syms = fh.read(max_syms * entry_struct.size)
+            usable = len(raw_syms) - (len(raw_syms) % entry_struct.size)
+            for n_strx, n_type, _n_sect, _n_desc, _n_value in entry_struct.iter_unpack(raw_syms[:usable]):
                 if n_type & 0xE0:  # N_STAB debug symbol
                     continue
                 if n_strx >= len(strtab):
                     continue
-                end = strtab.find(b"\x00", n_strx)
-                raw = strtab[n_strx:] if end == -1 else strtab[n_strx:end]
+                end = strtab.find(b"\x00", n_strx, n_strx + _MAX_SYMBOL_NAME_BYTES)
+                raw = strtab[n_strx : n_strx + _MAX_SYMBOL_NAME_BYTES] if end == -1 else strtab[n_strx:end]
                 if name := _macho_name(raw):
                     if (n_type & 0x0E) == 0:  # N_UNDF
                         rep.imported.add(name)
@@ -242,8 +255,13 @@ def _read_macho(path: Path) -> Report:
     return rep
 
 
+_MAX_MACHO_STRTAB_BYTES = 64 * 1024 * 1024  # 64 MiB ceiling on untrusted Mach-O strtab
+_MAX_MACHO_SYMS = 1_000_000
+_MAX_SYMBOL_NAME_BYTES = 4096
+
+
 def _macho_name(raw: bytes | str) -> str:
-    name = raw.decode("utf-8", "surrogateescape") if isinstance(raw, bytes) else raw
+    name = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
     return name.removeprefix("_")  # drop the external-symbol underscore
 
 
@@ -251,9 +269,25 @@ def _read_pe(path: Path) -> Report:
     import pefile
 
     rep = Report(path, "PE")
-    pe = pefile.PE(str(path))
     try:
-        pe.parse_data_directories()
+        pe = pefile.PE(str(path), fast_load=True)
+    except TypeError:
+        pe = pefile.PE(str(path))
+    try:
+        dir_entries = getattr(pefile, "DIRECTORY_ENTRY", None)
+        if isinstance(dir_entries, dict):
+            wanted = [
+                dir_entries[k]
+                for k in (
+                    "IMAGE_DIRECTORY_ENTRY_IMPORT",
+                    "IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT",
+                    "IMAGE_DIRECTORY_ENTRY_EXPORT",
+                )
+                if k in dir_entries
+            ]
+            pe.parse_data_directories(directories=wanted)
+        else:
+            pe.parse_data_directories()
         for dir_attr in ("DIRECTORY_ENTRY_IMPORT", "DIRECTORY_ENTRY_DELAY_IMPORT"):
             for entry in getattr(pe, dir_attr, ()):
                 if entry.dll:

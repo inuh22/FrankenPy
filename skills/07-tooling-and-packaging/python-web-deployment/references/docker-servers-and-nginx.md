@@ -26,8 +26,8 @@ media/
 
 ```dockerfile
 # syntax=docker/dockerfile:1
-# Pin base images by immutable digest in production (replace placeholders with live digests).
-FROM ghcr.io/astral-sh/uv:0.13.10-python3.13-bookworm-slim@sha256:0000000000000000000000000000000000000000000000000000000000000000 AS builder
+# In production, pin base images by verified digest (e.g., FROM python:3.13-slim-bookworm@sha256:<digest>).
+FROM ghcr.io/astral-sh/uv:0.13.10-python3.13-bookworm-slim AS builder
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
@@ -41,7 +41,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 COPY app ./app
 
-FROM python:3.13-slim-bookworm@sha256:0000000000000000000000000000000000000000000000000000000000000000 AS runtime
+FROM python:3.13-slim-bookworm AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -50,8 +50,9 @@ ENV PYTHONUNBUFFERED=1 \
 RUN groupadd --system appuser && useradd --system --gid appuser --no-create-home appuser
 WORKDIR /app
 
-COPY --from=builder --chown=appuser:appuser /app/.venv /app/.venv
-COPY --from=builder --chown=appuser:appuser /app/app /app/app
+# Keep application code and .venv owned by root:root (read-only to appuser) to block in-container code tampering.
+COPY --from=builder /app/.venv /app/.venv
+COPY --from=builder /app/app /app/app
 
 USER appuser
 EXPOSE 8000
@@ -143,7 +144,9 @@ server {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # On internet-facing edge Nginx, overwrite X-Forwarded-For with $remote_addr so clients cannot
+        # spoof IPs to bypass rate limits. Behind a trusted CDN/ALB, configure set_real_ip_from + real_ip_header.
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_read_timeout 30s;
         proxy_connect_timeout 5s;

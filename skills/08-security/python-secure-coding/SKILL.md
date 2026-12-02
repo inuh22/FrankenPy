@@ -119,12 +119,15 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 
 
 def resolve_safe_path(base_dir: Path, untrusted_relpath: str) -> Path:
-    """Resolve an untrusted relative path strictly inside base_dir (rejecting symlinks & drive prefixes)."""
+    """Resolve an untrusted relative path strictly inside base_dir (rejecting '..', symlinks & drive prefixes)."""
     if "\x00" in untrusted_relpath or not untrusted_relpath:
         raise ValueError("Invalid path")
+    posix = PurePosixPath(untrusted_relpath)
     win = PureWindowsPath(untrusted_relpath)
-    if PurePosixPath(untrusted_relpath).is_absolute() or win.is_absolute() or win.drive:
+    if posix.is_absolute() or win.is_absolute() or win.drive:
         raise ValueError("Absolute or drive-prefixed paths are not permitted")
+    if ".." in posix.parts or ".." in win.parts:
+        raise PermissionError("Parent traversal segments are not permitted")
 
     base = base_dir.resolve(strict=True)
     raw_candidate = base / untrusted_relpath

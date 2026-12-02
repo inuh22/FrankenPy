@@ -1,0 +1,14 @@
+# Default repository owner (last-match-wins: specific critical paths follow below)
+* @inuh22
+
+# Automation, CI workflows, dependency updates, and governance
+/.github/ @inuh22
+/SECURITY.md @inuh22
+/GUARDRAILS.md @inuh22
+
+# Licensing, attribution, and provenance records
+/LICENSE @inuh22
+/LICENSES/ @inuh22
+/NOTICE @inuh22
+/SOURCES.md @inuh22
+/native-extensions/LICENSE @inuh22
