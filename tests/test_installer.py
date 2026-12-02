@@ -228,6 +228,56 @@ class TestInstallerBehavior(unittest.TestCase):
                 d = proj / subdir
                 self.assertEqual(len(list(d.iterdir())), 31, f"Expected 31 skills in {subdir}")
 
+    def test_standalone_install_sh_passes_curl_output_flag_before_double_dash(self) -> None:
+        if shutil.which("sh") is None:
+            self.skipTest("sh not available")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            standalone = tmp_path / "frankenpy-install.sh"
+            standalone.write_bytes(INSTALL_SH.read_bytes())
+
+            # Fake curl stub that strictly enforces `-o <path>` before `-- <url>`
+            # and writes the local install.py to the requested `-o` path.
+            fake_bin = tmp_path / "bin"
+            fake_bin.mkdir()
+            fake_curl = fake_bin / "curl"
+            fake_curl.write_text(
+                "#!/bin/sh\n"
+                "set -eu\n"
+                "out=''\n"
+                "saw_dd=0\n"
+                "while [ \"$#\" -gt 0 ]; do\n"
+                "  case \"$1\" in\n"
+                "    --) saw_dd=1; shift; break ;;\n"
+                "    -o) out=\"$2\"; shift 2 ;;\n"
+                "    -*) shift ;;\n"
+                "    *) shift ;;\n"
+                "  esac\n"
+                "done\n"
+                "if [ \"$saw_dd\" -ne 1 ] || [ -z \"$out\" ] || [ \"$#\" -ne 1 ]; then\n"
+                "  printf 'bad curl args\\n' >&2\n"
+                "  exit 6\n"
+                "fi\n"
+                f"cp -- '{INSTALL_PY}' \"$out\"\n",
+                encoding="utf-8",
+            )
+            fake_curl.chmod(0o755)
+
+            proj = tmp_path / "proj"
+            proj.mkdir()
+            env_extra = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}"}
+            res = _run_sh(
+                standalone,
+                "--source",
+                str(REPO_ROOT),
+                "--project-dir",
+                str(proj),
+                "--dry-run",
+                env_extra=env_extra,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("31 installed", res.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

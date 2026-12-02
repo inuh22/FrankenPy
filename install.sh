@@ -93,7 +93,7 @@ TMP_INSTALLER="$(mktemp "${TMPDIR:-/tmp}/frankenpy-install.XXXXXX")"
 INSTALL_URL="${FRANKENPY_RAW_BASE}/${REF}/install.py"
 
 if command -v curl >/dev/null 2>&1; then
-    curl -fsSL -- "$INSTALL_URL" -o "$TMP_INSTALLER"
+    curl -fsSL -o "$TMP_INSTALLER" -- "$INSTALL_URL"
 elif command -v wget >/dev/null 2>&1; then
     wget -qO "$TMP_INSTALLER" -- "$INSTALL_URL"
 else
