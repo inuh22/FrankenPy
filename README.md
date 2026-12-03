@@ -9,6 +9,74 @@ read-only verification scripts**) for building, testing, securing, deploying,
 and maintaining production-ready **Python 3.11+** web applications and
 services.
 
+## Quick Install
+
+FrankenPy ships a pure Python 3.11+ stdlib installer ([install.py](install.py))
+plus a thin POSIX wrapper ([install.sh](install.sh)). By default, it manages a
+local FrankenPy checkout (`~/.local/share/frankenpy` on Linux/macOS or
+`%LOCALAPPDATA%\frankenpy` on Windows) so all relative links (`GUARDRAILS.md`,
+`SOURCES.md`, `NOTICE`) stay intact, and symlinks the **31 Core web-development
+skills** into **`.agents/skills/`** (or `~/.agents/skills/` with `--scope user`).
+
+**Linux / macOS / WSL (Netdata-style download-then-run):**
+
+```bash
+# 1. Download (replace `main` with a release tag or 40-char commit SHA to pin)
+curl -fsSL https://raw.githubusercontent.com/inuh22/FrankenPy/main/install.sh -o /tmp/frankenpy-install.sh
+
+# 2. Preview planned changes without modifying disk (--dry-run)
+sh /tmp/frankenpy-install.sh --dry-run
+
+# 3. Install the 31 Core web-development skills into ./.agents/skills/ (add --scope user for ~/.agents/skills/)
+sh /tmp/frankenpy-install.sh
+```
+
+**Windows (PowerShell — pure Python 3.11+, zero dependencies):**
+
+```powershell
+curl.exe -fsSL https://raw.githubusercontent.com/inuh22/FrankenPy/main/install.py -o "$env:TEMP\frankenpy-install.py"
+python "$env:TEMP\frankenpy-install.py" --dry-run
+python "$env:TEMP\frankenpy-install.py"
+```
+
+*(On Windows, directory symlinks require Windows Developer Mode, an elevated
+shell, or WSL.)*
+
+**Common installer options** (also works directly from a local clone via
+`./install.sh` or `python3 install.py`):
+
+```bash
+# List all 44 skills by track (31 Core, 7 Optional Extensions, 6 Native Extensions)
+python3 install.py --list
+
+# Install user-wide into ~/.agents/skills/ (default agent is `agents` -> .agents/skills)
+python3 install.py --scope user
+
+# Target Claude Code (.claude/skills), Gemini CLI (.gemini/skills), or all three
+python3 install.py --agent claude --scope user
+python3 install.py --agent gemini --scope project
+python3 install.py --agent all --scope project
+
+# Add specific Optional or Native Extensions alongside Core
+python3 install.py --scope user \
+  --extension python-fips-140-3-audit \
+  --extension python-mtls-security \
+  --native python-free-threaded-concurrency
+
+# Install all 44 skills, or pin a specific Git ref / commit SHA
+python3 install.py --scope user --all
+python3 install.py --scope user --ref <tag-or-40-char-sha>
+
+# Fast-forward the managed checkout and refresh symlinks
+python3 install.py --scope user --update
+
+# Safely remove ONLY FrankenPy symlinks (never touches your own skills)
+python3 install.py --scope user --uninstall
+```
+
+See [Supported AI Coding Agents & Installation](#supported-ai-coding-agents--installation)
+below for agent directory layouts, manual symlinking, and relative-link behavior.
+
 ## Intended Audience
 
 - **Python web & API engineers** building production **Django 5.2 LTS / 6.x**
@@ -146,76 +214,9 @@ discovered by skill-capable AI coding agents.
 > be validated manually using the runbook in
 > [docs/AGENT_SMOKE_TESTS.md](docs/AGENT_SMOKE_TESTS.md).
 
-### Installing Skills
+### Manual Symlink Installation (Alternative)
 
-#### Option 1 — Quick Installer (Recommended, Cross-Platform: Linux, macOS, Windows)
-
-FrankenPy ships a pure Python 3.11+ stdlib installer ([install.py](install.py))
-plus a thin POSIX wrapper ([install.sh](install.sh)). By default, it manages a
-local FrankenPy checkout (`~/.local/share/frankenpy` on Linux/macOS or
-`%LOCALAPPDATA%\frankenpy` on Windows) so all relative links (`GUARDRAILS.md`,
-`SOURCES.md`, `NOTICE`) stay intact, and symlinks the **31 Core web-development
-skills** into **`.agents/skills/`** (or `~/.agents/skills/` with `--scope user`).
-
-**Linux / macOS / WSL (Netdata-style download-then-run):**
-
-```bash
-# 1. Download (replace `main` with a release tag or 40-char commit SHA to pin)
-curl -fsSL https://raw.githubusercontent.com/inuh22/FrankenPy/main/install.sh -o /tmp/frankenpy-install.sh
-
-# 2. Preview planned changes without modifying disk (--dry-run)
-sh /tmp/frankenpy-install.sh --dry-run
-
-# 3. Install the 31 Core web-development skills into ./.agents/skills/ (add --scope user for ~/.agents/skills/)
-sh /tmp/frankenpy-install.sh
-```
-
-**Windows (PowerShell — pure Python 3.11+, zero dependencies):**
-
-```powershell
-curl.exe -fsSL https://raw.githubusercontent.com/inuh22/FrankenPy/main/install.py -o "$env:TEMP\frankenpy-install.py"
-python "$env:TEMP\frankenpy-install.py" --dry-run
-python "$env:TEMP\frankenpy-install.py"
-```
-
-*(On Windows, directory symlinks require Windows Developer Mode, an elevated
-shell, or WSL.)*
-
-**Common installer options** (also works directly from a local clone via
-`./install.sh` or `python3 install.py`):
-
-```bash
-# List all 44 skills by track (31 Core, 7 Optional Extensions, 6 Native Extensions)
-python3 install.py --list
-
-# Install user-wide into ~/.agents/skills/ (default agent is `agents` -> .agents/skills)
-python3 install.py --scope user
-
-# Target Claude Code (.claude/skills), Gemini CLI (.gemini/skills), or all three
-python3 install.py --agent claude --scope user
-python3 install.py --agent gemini --scope project
-python3 install.py --agent all --scope project
-
-# Add specific Optional or Native Extensions alongside Core
-python3 install.py --scope user \
-  --extension python-fips-140-3-audit \
-  --extension python-mtls-security \
-  --native python-free-threaded-concurrency
-
-# Install all 44 skills, or pin a specific Git ref / commit SHA
-python3 install.py --scope user --all
-python3 install.py --scope user --ref <tag-or-40-char-sha>
-
-# Fast-forward the managed checkout and refresh symlinks
-python3 install.py --scope user --update
-
-# Safely remove ONLY FrankenPy symlinks (never touches your own skills)
-python3 install.py --scope user --uninstall
-```
-
-#### Option 2 — Manual Symlink from a Local Checkout
-
-If you prefer managing symlinks manually from a full FrankenPy clone:
+If you prefer managing symlinks manually instead of using [Quick Install](#quick-install):
 
 ```bash
 git clone https://github.com/inuh22/FrankenPy.git /path/to/FrankenPy
